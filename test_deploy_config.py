@@ -1,0 +1,49 @@
+"""Checks on deploy/setup.sh that can run without nginx or a server.
+
+The nginx rate-limit 503 body is written by hand in setup.sh, so these tests make sure
+it stays valid against the shared contract (openapi.yaml Error schema and models.Error)
+and that plain HTTP by IP address is never redirected.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import jsonschema
+import yaml
+
+from models import Error
+
+ROOT = Path(__file__).resolve().parent
+SETUP = (ROOT / "deploy" / "setup.sh").read_text(encoding="utf-8")
+
+
+def _busy_body() -> dict:
+    match = re.search(r"return 503 '(\{.*?\})';", SETUP)
+    assert match, "rate-limit 503 body not found in deploy/setup.sh"
+    return json.loads(match.group(1))
+
+
+def test_rate_limit_body_matches_openapi_error_schema() -> None:
+    spec = yaml.safe_load((ROOT / "openapi.yaml").read_text(encoding="utf-8"))
+    schema = spec["components"]["schemas"]["Error"]
+    jsonschema.validate(_busy_body(), schema)
+
+
+def test_rate_limit_body_uses_the_503_error_code() -> None:
+    body = Error.model_validate(_busy_body())  # extra="forbid": no extra fields
+    assert body.error_code == "EXTERNAL_SERVICE_UNAVAILABLE"
+
+
+def test_rate_limit_sends_retry_after() -> None:
+    assert re.search(r"add_header Retry-After \d+ always;", SETUP)
+
+
+def test_plain_http_by_ip_is_not_redirected() -> None:
+    default = re.search(r"listen 80 default_server;.*?\n\}", SETUP, re.S)
+    assert default, "default HTTP server block not found"
+    block = default.group(0)
+    assert "return 301 https" not in block
+    assert "include snippets/pdf-accessibility.conf;" in block
