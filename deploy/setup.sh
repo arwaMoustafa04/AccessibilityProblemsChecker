@@ -174,7 +174,7 @@ limit_conn_status 503;
 location @pdf_busy {
     default_type application/json;
     add_header Retry-After 30 always;
-    return 503 '{"status":"error","error_code":"EXTERNAL_SERVICE_UNAVAILABLE","message":"Too many requests from this address. The service is limited to 60 PDFs per minute and 8 at once per client; wait about 30 seconds and try again."}';
+    return 503 '{"status":"error","error_code":"EXTERNAL_SERVICE_UNAVAILABLE","message":"Too many requests from this address (rate limit per client). Wait about 30 seconds and try again."}';
 }
 
 location = /system/process {
@@ -266,20 +266,28 @@ sudo systemctl reload nginx
 HTTPS_URL=""
 if [ -n "$DOMAIN" ]; then
     echo "==> Getting a Let's Encrypt certificate for $DOMAIN"
-    sudo apt-get install -y certbot
     if [ -n "${CERTBOT_EMAIL:-}" ]; then   # optional: expiry warnings by email
         CONTACT=(--email "$CERTBOT_EMAIL")
     else
         CONTACT=(--register-unsafely-without-email)
     fi
-    if sudo certbot certonly --webroot -w "$ACME_ROOT" -d "$DOMAIN" --non-interactive \
+    # Every failure below only prints a warning: the HTTP site keeps working.
+    if ! sudo apt-get install -y certbot; then
+        echo "WARNING: could not install certbot; HTTP keeps working, HTTPS is not set up."
+    elif sudo certbot certonly --webroot -w "$ACME_ROOT" -d "$DOMAIN" --non-interactive \
             --agree-tos --keep-until-expiring --deploy-hook "systemctl reload nginx" \
             "${CONTACT[@]}"; then
         write_site
-        sudo nginx -t
-        echo "$DOMAIN" | sudo tee "$DOMAIN_FILE" > /dev/null
-        HTTPS_URL="https://$DOMAIN"
-        echo "HTTPS enabled for $DOMAIN (renewed automatically by the certbot timer)."
+        if sudo nginx -t; then
+            echo "$DOMAIN" | sudo tee "$DOMAIN_FILE" > /dev/null
+            HTTPS_URL="https://$DOMAIN"
+            echo "HTTPS enabled for $DOMAIN (renewed automatically by the certbot timer)."
+        else
+            echo "WARNING: the HTTPS nginx config failed its test; going back to HTTP only."
+            DOMAIN=""
+            write_site
+            sudo nginx -t
+        fi
     else
         echo "WARNING: no certificate for $DOMAIN. Check that the name points to this"
         echo "server and that ports 80 and 443 are open; HTTP keeps working meanwhile."

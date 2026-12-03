@@ -47,3 +47,8 @@ def test_plain_http_by_ip_is_not_redirected() -> None:
     block = default.group(0)
     assert "return 301 https" not in block
     assert "include snippets/pdf-accessibility.conf;" in block
+    # The shared snippet is included by the IP server too, so it must not redirect either.
+    snippet = re.search(r"snippets/pdf-accessibility\.conf > /dev/null <<'EOF'\n(.*?)\nEOF\n",
+                        SETUP, re.S)
+    assert snippet, "shared nginx snippet not found"
+    assert "https://" not in snippet.group(1)

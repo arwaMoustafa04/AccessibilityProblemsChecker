@@ -41,7 +41,7 @@ trailing slash. Maximum times: system `/test/setup` 10 s; tester `/test/setup` 1
 tester `/test/run` at most 34 project calls × 60 s plus 10 s for the target's
 `/test/report` (≈ 35 min worst case); a normal run against our system takes under a minute.
 **Rate limits** (per client IP, nginx): `POST /system/process` 60 per minute with bursts
-of 30 and 8 at once; `POST /tester/test/run` 6 per minute. Over the limit the response is
+of 30 and 8 at once; `POST /tester/test/run` 6 per minute with bursts of 3. Over the limit the response is
 HTTP 503 with the shared JSON error body (`EXTERNAL_SERVICE_UNAVAILABLE`) and `Retry-After: 30`. A full
 tester run (ours: 34 calls) stays under the limits; send requests one at a time.
 
