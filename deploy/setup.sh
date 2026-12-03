@@ -4,6 +4,19 @@
 # Run from the repo folder on the server:
 #     cd ~/AccessibilityProblemsChecker && bash deploy/setup.sh
 #
+# HTTPS (optional, free): point a hostname at this server (e.g. a free DuckDNS name),
+# open port 443 in the EC2 security group, then run
+#     DOMAIN=team1-pdf.duckdns.org bash deploy/setup.sh
+# This gets a Let's Encrypt certificate (renewed automatically) and serves everything
+# below at https://<DOMAIN>/ too. Plain http://<server-ip>/ keeps working unchanged, so
+# podmates' testers and the registry URLs do not break; browsers that open
+# http://<DOMAIN>/ are sent to HTTPS.
+#
+# Rate limiting (nginx, per client IP): POST /system/process 60 per minute (bursts of
+# 30 allowed, 8 at once) and POST /tester/test/run 6 per minute. Over the limit, the
+# client gets HTTP 503 with the shared JSON error body (error_code EXTERNAL_SERVICE_UNAVAILABLE) and
+# a Retry-After header. A normal tester run stays well under these limits.
+#
 # Result:
 #     http://<server-ip>/system  -> the system  (uvicorn main:app, port 8001)
 #     http://<server-ip>/tester  -> the tester  (uvicorn app:app,  port 8002)
@@ -76,8 +89,8 @@ if [ ! -f "$LLM_ENV_FILE" ]; then
     sudo tee "$LLM_ENV_FILE" > /dev/null <<'ENVEOF'
 # AI suggestions for the PDF accessibility system (see llm.py for every option).
 # LLM_API_KEY=sk-or-...
-# LLM_MODEL_TEXT=google/gemma-4-26b-a4b:free
-# LLM_MODEL_VISION=google/gemma-4-26b-a4b:free
+# LLM_MODEL_TEXT=google/gemma-4-26b-a4b-it:free
+# LLM_MODEL_VISION=google/gemma-4-26b-a4b-it:free
 # LLM_FALLBACK_MODELS=nvidia/nemotron-3.5-super-vl:free
 # LLM_DATA_COLLECTION=deny
 # LLM_MAX_PER_DAY=50
@@ -123,51 +136,163 @@ WantedBy=multi-user.target
 EOF
 
 echo "==> Configuring nginx (/system, /tester and the web UI at /)"
-sudo tee /etc/nginx/sites-available/pdf-accessibility > /dev/null <<'EOF'
+# The hostname is remembered, so later re-runs (after code updates) keep HTTPS without
+# passing DOMAIN again.
+DOMAIN_FILE=/etc/pdf-system.domain
+DOMAIN="${DOMAIN:-}"
+if [ -z "$DOMAIN" ] && [ -f "$DOMAIN_FILE" ]; then
+    DOMAIN="$(cat "$DOMAIN_FILE")"
+fi
+ACME_ROOT=/var/www/letsencrypt
+sudo mkdir -p "$ACME_ROOT"
+
+# Rate limits, per client IP, counted for POST requests only (GET pages are not limited).
+sudo tee /etc/nginx/conf.d/pdf-accessibility-limits.conf > /dev/null <<'EOF'
+map $request_method $pdf_post_client {
+    POST    $binary_remote_addr;
+    default "";
+}
+limit_req_zone  $pdf_post_client zone=pdf_process:10m rate=60r/m;
+limit_req_zone  $pdf_post_client zone=pdf_testrun:10m rate=6r/m;
+limit_conn_zone $pdf_post_client zone=pdf_conn:10m;
+EOF
+
+# Everything the site serves; included by the HTTP server and, with a certificate, by
+# the HTTPS server, so both always serve the same thing.
+sudo tee /etc/nginx/snippets/pdf-accessibility.conf > /dev/null <<'EOF'
+client_max_body_size 100m;    # larger than 20 MB, so the app (not nginx) returns the JSON 413
+proxy_read_timeout 2100s;     # worst-case tester run: 34 calls x 60 s + 10 s report = 2050 s
+proxy_send_timeout 2100s;
+proxy_set_header Host $host;
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+proxy_set_header X-Forwarded-Proto $scheme;
+limit_req_status 503;
+limit_conn_status 503;
+
+# Over the rate limit: the shared JSON error shape (openapi.yaml Error), not an HTML page.
+# Only nginx's own 503s come here; a 503 from the app itself is passed through unchanged.
+location @pdf_busy {
+    default_type application/json;
+    add_header Retry-After 30 always;
+    return 503 '{"status":"error","error_code":"EXTERNAL_SERVICE_UNAVAILABLE","message":"Too many requests from this address (rate limit per client). Wait about 30 seconds and try again."}';
+}
+
+location = /system/process {
+    limit_req zone=pdf_process burst=30 nodelay;
+    limit_conn pdf_conn 8;
+    error_page 503 = @pdf_busy;
+    rewrite ^/system(/.*)$ $1 break;
+    proxy_pass http://127.0.0.1:8001;
+}
+location = /tester/test/run {
+    limit_req zone=pdf_testrun burst=3 nodelay;
+    error_page 503 = @pdf_busy;
+    rewrite ^/tester(/.*)$ $1 break;
+    proxy_pass http://127.0.0.1:8002;
+}
+location /system/ {
+    proxy_pass http://127.0.0.1:8001/;
+}
+location /tester/ {
+    proxy_pass http://127.0.0.1:8002/;
+}
+location = /tester { return 301 /tester/; }
+
+# Opening the bare /system address in a browser shows the web UI. Testers and
+# graders only call paths below it (/system/health, /system/process, ...),
+# which still go to the API above. API docs stay at /system/docs.
+location = /system    { return 302 /system/ui/; }
+location = /system/   { return 302 /system/ui/; }
+location = /system/ui { return 301 /system/ui/; }
+location ^~ /system/ui/ {
+    alias /var/www/pdf-ui/;
+    index index.html;
+}
+
+# Web UI: everything that is not /system or /tester.
+root /var/www/pdf-ui;
+location / {
+    try_files $uri $uri/ /index.html;
+}
+location /assets/ {
+    expires 7d;   # built file names change on every build, so caching is safe
+}
+EOF
+
+write_site() {
+    local cert="/etc/letsencrypt/live/$DOMAIN/fullchain.pem"
+    {
+        cat <<EOF
+# Plain HTTP by IP address: testers, graders and registry URLs use this. Not redirected.
 server {
     listen 80 default_server;
     server_name _;
-
-    client_max_body_size 100m;    # larger than 20 MB, so the app (not nginx) returns the JSON 413
-    proxy_read_timeout 1800s;     # worst-case tester run: 25 calls x 60 s + report
-    proxy_send_timeout 1800s;
-
-    location /system/ {
-        proxy_pass http://127.0.0.1:8001/;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    }
-    location /tester/ {
-        proxy_pass http://127.0.0.1:8002/;
-        proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    }
-    location = /tester { return 301 /tester/; }
-
-    # Opening the bare /system address in a browser shows the web UI. Testers and
-    # graders only call paths below it (/system/health, /system/process, ...),
-    # which still go to the API above. API docs stay at /system/docs.
-    location = /system    { return 302 /system/ui/; }
-    location = /system/   { return 302 /system/ui/; }
-    location = /system/ui { return 301 /system/ui/; }
-    location ^~ /system/ui/ {
-        alias /var/www/pdf-ui/;
-        index index.html;
-    }
-
-    # Web UI: everything that is not /system or /tester.
-    root /var/www/pdf-ui;
-    location / {
-        try_files $uri $uri/ /index.html;
-    }
-    location /assets/ {
-        expires 7d;   # built file names change on every build, so caching is safe
-    }
+    location ^~ /.well-known/acme-challenge/ { root $ACME_ROOT; }
+    include snippets/pdf-accessibility.conf;
 }
 EOF
+        if [ -n "$DOMAIN" ] && sudo test -f "$cert"; then
+            cat <<EOF
+
+# The hostname: browsers get HTTPS.
+server {
+    listen 80;
+    server_name $DOMAIN;
+    location ^~ /.well-known/acme-challenge/ { root $ACME_ROOT; }
+    location / { return 301 https://\$host\$request_uri; }
+}
+server {
+    listen 443 ssl;
+    server_name $DOMAIN;
+    ssl_certificate     /etc/letsencrypt/live/$DOMAIN/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/$DOMAIN/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    include snippets/pdf-accessibility.conf;
+}
+EOF
+        fi
+    } | sudo tee /etc/nginx/sites-available/pdf-accessibility > /dev/null
+}
+
+write_site
 sudo ln -sf /etc/nginx/sites-available/pdf-accessibility /etc/nginx/sites-enabled/pdf-accessibility
 sudo rm -f /etc/nginx/sites-enabled/default
 sudo nginx -t
+sudo systemctl enable --now nginx
+sudo systemctl reload nginx
+
+# HTTPS certificate (only with DOMAIN=...). Let's Encrypt checks the hostname through
+# /.well-known/acme-challenge/ on port 80, which the HTTP server above already serves.
+HTTPS_URL=""
+if [ -n "$DOMAIN" ]; then
+    echo "==> Getting a Let's Encrypt certificate for $DOMAIN"
+    if [ -n "${CERTBOT_EMAIL:-}" ]; then   # optional: expiry warnings by email
+        CONTACT=(--email "$CERTBOT_EMAIL")
+    else
+        CONTACT=(--register-unsafely-without-email)
+    fi
+    # Every failure below only prints a warning: the HTTP site keeps working.
+    if ! sudo apt-get install -y certbot; then
+        echo "WARNING: could not install certbot; HTTP keeps working, HTTPS is not set up."
+    elif sudo certbot certonly --webroot -w "$ACME_ROOT" -d "$DOMAIN" --non-interactive \
+            --agree-tos --keep-until-expiring --deploy-hook "systemctl reload nginx" \
+            "${CONTACT[@]}"; then
+        write_site
+        if sudo nginx -t; then
+            echo "$DOMAIN" | sudo tee "$DOMAIN_FILE" > /dev/null
+            HTTPS_URL="https://$DOMAIN"
+            echo "HTTPS enabled for $DOMAIN (renewed automatically by the certbot timer)."
+        else
+            echo "WARNING: the HTTPS nginx config failed its test; going back to HTTP only."
+            DOMAIN=""
+            write_site
+            sudo nginx -t
+        fi
+    else
+        echo "WARNING: no certificate for $DOMAIN. Check that the name points to this"
+        echo "server and that ports 80 and 443 are open; HTTP keeps working meanwhile."
+    fi
+fi
 
 echo "==> Starting everything"
 sudo systemctl daemon-reload
@@ -184,7 +309,8 @@ IP="$(curl -fsS --max-time 3 https://checkip.amazonaws.com 2>/dev/null || echo '
 cat <<EOF
 
 Done. Web UI (for people):  http://$IP/system  (also http://$IP/)
-
+${HTTPS_URL:+HTTPS:                      $HTTPS_URL/system  (web UI at $HTTPS_URL/)
+}
 Your registry URLs:
     System base URL: http://$IP/system
     Tester base URL: http://$IP/tester

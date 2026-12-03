@@ -119,7 +119,7 @@ def main(base: str) -> int:
                  ("422 corrupted", call(b"%PDF-1.7\n1 0 obj << /Broken"), 422, "Error"),
                  ("422 password", call(make_pdf(user_password="x")), 422, "Error"),
                  ("422 no text layer", call(scanned_pdf()), 422, "Error")],
-                ["500/503 (cannot be triggered from outside)"])
+                ["500 (cannot be triggered from outside)"])
 
     setup = lambda body: c.post(f"{base}/test/setup", json=body)  # noqa: E731
     report = lambda **q: c.get(f"{base}/test/report", params=q)  # noqa: E731

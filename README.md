@@ -26,6 +26,10 @@ color and link rules.
 | Pod specification (system contract) | [`openapi.yaml`](openapi.yaml), shared spec v0.5.0, agreed with Team 3 |
 | Tester contract | [`tester/openapi.yaml`](tester/openapi.yaml) |
 
+HTTPS (Phase 6, optional): once a hostname is set up (see [Deployment](#deployment)),
+the same pages are served at `https://<hostname>/system`, `/tester` and `/`. The
+plain-HTTP addresses above stay unchanged for testers and the registry.
+
 Opening the system base URL in a browser shows the web UI; the tester base URL opens
 its docs page. Testers only call paths below the base URLs, so this does not affect
 them. Everything runs on one AWS EC2 instance (t3.micro, Ubuntu 24.04, us-east-2,
@@ -34,8 +38,12 @@ Elastic IP) behind nginx, with veraPDF (Java) on the same instance; see
 
 **Access / run notes (as in the registry):** no authentication. Base URLs have no
 trailing slash. Maximum times: system `/test/setup` 10 s; tester `/test/setup` 15 s;
-tester `/test/run` at most 25 project calls × 60 s plus 10 s for the target's
-`/test/report` (≈ 25 min worst case); a normal run against our system takes under a minute.
+tester `/test/run` at most 34 project calls × 60 s plus 10 s for the target's
+`/test/report` (≈ 35 min worst case); a normal run against our system takes under a minute.
+**Rate limits** (per client IP, nginx): `POST /system/process` 60 per minute with bursts
+of 30 and 8 at once; `POST /tester/test/run` 6 per minute with bursts of 3. Over the limit the response is
+HTTP 503 with the shared JSON error body (`EXTERNAL_SERVICE_UNAVAILABLE`) and `Retry-After: 30`. A full
+tester run (ours: 34 calls) stays under the limits; send requests one at a time.
 
 ## Architecture
 
@@ -306,7 +314,10 @@ coverage 1435/1837. Rerun against the deployed system once Phase 5 is deployed.
   are accepted with scanned pages listed in limitations. OCR is out of scope.
 - **Speed:** veraPDF adds about 2-4 s per `/process` call, and processing time grows
   with page count (about 4 ms per page). Very long documents (several thousand pages)
-  approach the tester's 60 s per-call limit.
+  approach the tester's 60 s per-call limit. veraPDF runs once per upload; it runs a
+  second time only when a repair changed the file and the repaired copy is re-validated
+  (no repair, no second run). Measure the deployed service with
+  `python deploy/measure_times.py http://3.15.117.84/system`.
 - **Highlights are best-effort:** `location.bbox` is null when only the page (or
   nothing) is known, e.g. document-level title and language findings.
 - **Language tags** are checked for format only; a well-formed but wrong language is
@@ -317,10 +328,12 @@ coverage 1435/1837. Rerun against the deployed system once Phase 5 is deployed.
   conformance; human-review items are never resolved automatically.
 - **Sessions are in memory** (system and tester): they are lost when a service
   restarts, and system coverage measurement handles one measured request at a time.
-- **HTTP only, no authentication**, single small EC2 instance: no HTTPS certificate,
-  no rate limiting, no redundancy.
-- **500 / 503 responses** are in the contract but cannot be triggered from outside,
-  so they are not exercised by the tester or the conformance report.
+- **No authentication**, single small EC2 instance, no redundancy. HTTPS is available
+  on a hostname (free Let's Encrypt certificate), but plain HTTP by IP address is kept
+  so podmates' testers keep working; requests are rate-limited per IP (see above).
+- **500 responses** are in the contract but cannot be triggered from outside, so they
+  are not exercised by the tester or the conformance report. A 503 can be produced by
+  exceeding the rate limit.
 - Uploads are limited to 20 MB (nginx allows 100 MB, so the 413 comes from the app as JSON).
 
 ## Code layout
@@ -387,9 +400,22 @@ nginx, Java and veraPDF (`/opt/verapdf`), creates the venv, builds the React UI 
 `/var/www/pdf-ui`, and sets up two systemd services (`pdf-system` on port 8001,
 `pdf-tester` on 8002) that restart automatically. nginx maps `/system/` and `/tester/`
 to them, serves the UI at `/system/ui/` (the bare `/system` redirects there) and at `/`,
-with `client_max_body_size 100m` and a 1800 s read timeout. The veraPDF and UI steps are
+with `client_max_body_size 100m` and a 2100 s read timeout. The veraPDF and UI steps are
 optional (`SKIP_VERAPDF=1`, `SKIP_UI=1`); if one fails, the API and tester still deploy.
 Logs: `sudo journalctl -u pdf-system -u pdf-tester`.
+
+**HTTPS (free):** get a hostname that points to the Elastic IP (e.g. a free DuckDNS
+name), allow inbound TCP 443 in the instance's security group (80 is already open),
+then run `DOMAIN=<hostname> bash deploy/setup.sh` (optionally with
+`CERTBOT_EMAIL=<address>` for expiry warnings). It gets a Let's Encrypt certificate
+through `/.well-known/acme-challenge/` on port 80, serves the site on 443, and redirects
+`http://<hostname>/` to HTTPS. Requests to the IP address are not redirected. Renewal is
+automatic (certbot's systemd timer reloads nginx). The hostname is saved in
+`/etc/pdf-system.domain`, so later `bash deploy/setup.sh` runs keep HTTPS without `DOMAIN`.
+
+**Rate limiting** is set in `/etc/nginx/conf.d/pdf-accessibility-limits.conf` (zones) and
+`/etc/nginx/snippets/pdf-accessibility.conf` (limits and all locations, shared by the
+HTTP and HTTPS servers).
 
 Lambda/API Gateway is not used: its payload limits (6 MB / 10 MB) are below 20 MB.
 
