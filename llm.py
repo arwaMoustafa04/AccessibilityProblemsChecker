@@ -120,6 +120,36 @@ def request_budget(seconds: float | None = None, calls: int | None = None) -> It
 
 
 @dataclass
+class RequestActivity:
+    """What the model did for one upload (for the request log). Per request, not per
+    process, so uploads running at the same time never mix their counts."""
+    answered: int = 0  # a model (or the cache, or mock mode) gave an answer
+    failed: int = 0    # models were called, but none gave a usable answer
+    skipped: int = 0   # not called: limits, request budget or rate-limit cooldown
+
+
+_activity: contextvars.ContextVar[RequestActivity | None] = contextvars.ContextVar(
+    "llm_request_activity", default=None)
+
+
+@contextmanager
+def track_request() -> Iterator[RequestActivity]:
+    """Count this request's model answers, failures and skips (main.py logs them)."""
+    activity = RequestActivity()
+    token = _activity.set(activity)
+    try:
+        yield activity
+    finally:
+        _activity.reset(token)
+
+
+def _note(outcome: str) -> None:
+    activity = _activity.get()
+    if activity is not None:
+        setattr(activity, outcome, getattr(activity, outcome) + 1)
+
+
+@dataclass
 class _RateLimiter:
     """Per-process minute and day counters (no waiting: over the limit, skip)."""
     minute: deque[float] = field(default_factory=deque)
@@ -310,10 +340,13 @@ def _ask(task: str, model: str, messages: list[dict], cache_parts: list[str | by
     cached = _cache_get(key)
     if cached is not None:
         stats.cache_hits += 1
+        _note("answered")
         return cached
     if mock_mode():
         _cache_put(key, mock, disk=False)
+        _note("answered")
         return mock
+    called = False  # did any model get a request (failed), or were all skipped?
     budget = _budget.get()
     models = [model] + [m.strip() for m in _env("LLM_FALLBACK_MODELS", DEFAULT_FALLBACKS)
                         .split(",") if m.strip() and m.strip() != model]
@@ -329,17 +362,20 @@ def _ask(task: str, model: str, messages: list[dict], cache_parts: list[str | by
                 if remaining < 2 or budget.calls_left <= 0:
                     stats.skipped += 1
                     log.info("llm skipped task=%s reason=request budget used", task)
+                    _note("failed" if called else "skipped")
                     return None
                 timeout = min(timeout, remaining)
             why_not = _limiter.take()
             if why_not:
                 stats.skipped += 1
                 log.warning("llm skipped task=%s reason=%s", task, why_not)
+                _note("failed" if called else "skipped")
                 return None
             if budget is not None:
                 budget.calls_left -= 1
             started = time.monotonic()
             try:
+                called = True
                 stats.calls += 1
                 text = _post(current, messages, max_tokens, timeout)
             except _CallFailed as err:
@@ -359,7 +395,9 @@ def _ask(task: str, model: str, messages: list[dict], cache_parts: list[str | by
             log.info("llm call ok task=%s model=%s ms=%d", task, current,
                      (time.monotonic() - started) * 1000)
             _cache_put(key, text)
+            _note("answered")
             return text
+    _note("failed" if called else "skipped")  # skipped: every model was cooling down
     return None
 
 

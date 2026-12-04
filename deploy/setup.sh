@@ -101,7 +101,11 @@ fi
 sudo mkdir -p /var/cache/pdf-system
 sudo chown "$APP_USER" /var/cache/pdf-system
 
-echo "==> Creating services"
+# The deployed code version (release tag or commit), sent by the system as the
+# X-Service-Version response header and logged at startup.
+SERVICE_VERSION="$(git -C "$APP_DIR" describe --tags --always --dirty 2>/dev/null || echo unknown)"
+
+echo "==> Creating services (version $SERVICE_VERSION)"
 sudo tee /etc/systemd/system/pdf-system.service > /dev/null <<EOF
 [Unit]
 Description=PDF accessibility system (Team 1)
@@ -113,6 +117,7 @@ WorkingDirectory=$APP_DIR
 $VERAPDF_ENV
 EnvironmentFile=-$LLM_ENV_FILE
 Environment=LLM_CACHE_DIR=/var/cache/pdf-system
+Environment=SERVICE_VERSION=$SERVICE_VERSION
 ExecStart=$VENV/bin/uvicorn main:app --host 127.0.0.1 --port 8001 --root-path /system --no-access-log
 Restart=always
 
@@ -308,7 +313,8 @@ curl -fsS -o /dev/null -w "web UI: HTTP %{http_code}\n" http://127.0.0.1/ || ech
 IP="$(curl -fsS --max-time 3 https://checkip.amazonaws.com 2>/dev/null || echo '<server-ip>')"
 cat <<EOF
 
-Done. Web UI (for people):  http://$IP/system  (also http://$IP/)
+Done. Deployed version:     $SERVICE_VERSION  (X-Service-Version header)
+Web UI (for people):        http://$IP/system  (also http://$IP/)
 ${HTTPS_URL:+HTTPS:                      $HTTPS_URL/system  (web UI at $HTTPS_URL/)
 }
 Your registry URLs:

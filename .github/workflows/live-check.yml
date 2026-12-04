@@ -1,0 +1,73 @@
+name: Live check
+
+# Daily correctness check of the DEPLOYED system: runs our tester (deployed at
+# /tester) against our system (deployed at /system) and fails if any test fails,
+# errors, or the server cannot be reached. GitHub emails a failed scheduled run to
+# the person who last changed this file's cron line (see docs/runbook.md).
+#
+# Load: one /test/setup and one /test/run per run. The tester then sends its ~34
+# POST /process calls one at a time, far under the nginx rate limits.
+on:
+  schedule:
+    - cron: "17 9 * * *"   # daily, 09:17 UTC (off the hour: GitHub is busy at :00)
+  workflow_dispatch:       # "Run workflow" button, e.g. after a deploy or a rollback
+
+concurrency:
+  group: live-check        # never two live runs at once
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  TESTER_URL: http://3.15.117.84/tester
+  SYSTEM_URL: http://3.15.117.84/system
+
+jobs:
+  live-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45      # a worst-case tester run is about 35 minutes
+    steps:
+      - name: Deployed version and health
+        run: |
+          curl -fsS --max-time 20 -D headers.txt "$SYSTEM_URL/health"
+          echo
+          grep -i '^x-service-version' headers.txt || echo "X-Service-Version: (not sent; older deploy)"
+
+      - name: Run the tester against the deployed system
+        run: |
+          SID=$(curl -fsS --max-time 30 -X POST "$TESTER_URL/test/setup" \
+                -H 'content-type: application/json' \
+                -d "{\"target_url\":\"$SYSTEM_URL\"}" \
+                | python3 -c 'import sys,json;print(json.load(sys.stdin)["session_id"])')
+          echo "session $SID"
+          curl -fsS --max-time 2400 -X POST "$TESTER_URL/test/run" \
+               -H 'content-type: application/json' \
+               -d "{\"session_id\":\"$SID\"}" > report.json
+
+      - name: Check the results
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          r = json.load(open("report.json"))
+          lines = [f"| {t['test_id']} | {t['outcome']} | {t['message']} |" for t in r["results"]]
+          bad = [t for t in r["results"] if t["outcome"] in ("fail", "error")]
+          print("\n".join(lines))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as s:
+              s.write(f"## Live check: {len(r['results']) - len(bad)} ok, {len(bad)} failed\n\n")
+              s.write("| test | outcome | message |\n|---|---|---|\n" + "\n".join(lines) + "\n")
+          if not r["results"]:
+              sys.exit("No test results in the report.")
+          sys.exit(f"{len(bad)} test(s) failed: " + ", ".join(t["test_id"] for t in bad) if bad else 0)
+          PY
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-check-report
+          path: |
+            report.json
+            headers.txt
+          if-no-files-found: ignore
+          retention-days: 30

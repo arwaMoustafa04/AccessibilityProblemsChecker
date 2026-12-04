@@ -74,6 +74,21 @@ def test_health_returns_expected_contract() -> None:
     assert response.json() == {"status": "ok", "spec_version": SPEC_VERSION}
 
 
+def test_every_response_names_the_deployed_version() -> None:
+    import main
+    for resp in (client.get("/health"), client.get("/checks"), client.post("/process")):
+        assert resp.headers["X-Service-Version"] == main.SERVICE_VERSION
+    assert "version" not in client.get("/health").json()  # header only: contract unchanged
+
+
+def test_service_version_comes_from_the_environment(monkeypatch) -> None:
+    import main
+    monkeypatch.setenv("SERVICE_VERSION", "phase6-v1")
+    assert main._service_version() == "phase6-v1"
+    monkeypatch.setenv("SERVICE_VERSION", "bad\r\nX-Evil: 1")  # never a header injection
+    assert main._service_version() == "badX-Evil1"
+
+
 def test_checks_returns_agreed_catalog() -> None:
     response = client.get("/checks")
     assert response.status_code == 200

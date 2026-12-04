@@ -402,7 +402,11 @@ nginx, Java and veraPDF (`/opt/verapdf`), creates the venv, builds the React UI 
 to them, serves the UI at `/system/ui/` (the bare `/system` redirects there) and at `/`,
 with `client_max_body_size 100m` and a 2100 s read timeout. The veraPDF and UI steps are
 optional (`SKIP_VERAPDF=1`, `SKIP_UI=1`); if one fails, the API and tester still deploy.
-Logs: `sudo journalctl -u pdf-system -u pdf-tester`.
+Logs: `sudo journalctl -u pdf-system -u pdf-tester`. Each response carries the deployed
+version in the `X-Service-Version` header. A daily GitHub Actions workflow (**Live check**)
+runs our tester against the deployed system. What to do when something breaks
+(switching AI or repairs off, rollback, release tags, who to notify):
+[docs/runbook.md](docs/runbook.md).
 
 **HTTPS (free):** get a hostname that points to the Elastic IP (e.g. a free DuckDNS
 name), allow inbound TCP 443 in the instance's security group (80 is already open),
