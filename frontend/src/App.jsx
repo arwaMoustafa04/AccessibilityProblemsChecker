@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import UploadScreen from './components/UploadScreen.jsx'
 import ProcessingScreen from './components/ProcessingScreen.jsx'
 import ResultsScreen from './components/ResultsScreen.jsx'
@@ -12,6 +12,30 @@ export default function App() {
   const [error, setError] = useState(null) // { title, message } shown on the upload screen
   const [result, setResult] = useState(null) // EvaluationResult from POST /process
   const requestId = useRef(0) // ignores a response that arrives after the user restarted
+  const firstRender = useRef(true)
+
+  // Each screen replaces the whole page, so tell screen-reader and keyboard users where
+  // they are: update the tab title and move focus to the new screen's heading. Not on
+  // first load, so focus starts at the top of the page as usual.
+  useEffect(() => {
+    const titles = {
+      upload: error ? `Error: ${error.title}` : null,
+      processing: 'Analyzing PDF…',
+      results: result ? `Results for ${result.input.file_name}` : null,
+    }
+    document.title = [titles[screen], 'PDF Accessibility Checker'].filter(Boolean).join(' – ')
+  }, [screen, error, result])
+
+  useEffect(() => {
+    if (firstRender.current) { firstRender.current = false; return }
+    document.querySelector('.page h1')?.focus()
+  }, [screen])
+
+  // A new error (rejected PDF, or Analyze with no file): move focus to it so it is read
+  // out. Runs after the effect above, so it wins when the upload screen comes back.
+  useEffect(() => {
+    if (error) document.querySelector('.page .alert-error')?.focus()
+  }, [error])
 
   const restart = () => {
     requestId.current += 1
@@ -22,7 +46,11 @@ export default function App() {
   }
 
   const analyze = async () => {
-    if (!file) return
+    if (!file) {
+      // The button stays enabled (a disabled button cannot be reached with Tab), so explain.
+      setError({ title: 'No file selected', message: 'Choose a PDF first, then select Analyze PDF.' })
+      return
+    }
     const id = ++requestId.current
     setError(null)
     setScreen('processing')

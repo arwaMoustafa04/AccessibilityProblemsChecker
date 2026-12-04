@@ -4,7 +4,7 @@ export default function ProcessingScreen({ fileName }) {
   return (
     <section className="card processing" aria-labelledby="processing-title" aria-busy="true">
       <div className="spinner" aria-hidden="true" />
-      <h1 id="processing-title" role="status">Analyzing PDF…</h1>
+      <h1 id="processing-title" role="status" tabIndex={-1}>Analyzing PDF…</h1>
       {fileName && <p className="subtitle">{fileName}</p>}
       <ol className="steps" aria-label="Analysis steps">
         {STEPS.map((step, i) => (

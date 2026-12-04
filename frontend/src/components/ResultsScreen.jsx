@@ -5,6 +5,7 @@ import { formatBytes, scannedPages } from '../format.js'
 import { openPdf } from '../pdf.js'
 import FindingCard from './FindingCard.jsx'
 import PdfViewer from './PdfViewer.jsx'
+import HumanReviewSection from './HumanReviewSection.jsx'
 import RepairsSection from './RepairsSection.jsx'
 
 // Displays the POST /process response as-is; it does not judge accessibility itself.
@@ -55,7 +56,7 @@ export default function ResultsScreen({ result, file, onRestart }) {
       <section className="card" aria-labelledby="results-title">
         <header className="screen-header">
           <p className="eyebrow">Analysis complete</p>
-          <h1 id="results-title">{input.file_name}</h1>
+          <h1 id="results-title" tabIndex={-1}>{input.file_name}</h1>
           <p className="subtitle">{formatBytes(input.size_bytes)}</p>
         </header>
 
@@ -90,6 +91,8 @@ export default function ResultsScreen({ result, file, onRestart }) {
       </section>
 
       <RepairsSection result={result} />
+
+      {findings.length > 0 && <HumanReviewSection result={result} />}
 
       <section className="card" aria-labelledby="findings-title">
         <h2 id="findings-title">Findings</h2>

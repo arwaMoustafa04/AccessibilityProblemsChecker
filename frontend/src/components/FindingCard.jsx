@@ -38,6 +38,8 @@ export default function FindingCard({ finding, repair, scanned = false, selected
 
   return (
     <article
+      id={`finding-${finding.finding_id}`}
+      tabIndex={-1}
       className={`finding ${humanReview ? 'is-review' : 'is-fixable'}${selected ? ' is-selected' : ''}`}
       onClick={onSelect}
     >
@@ -55,6 +57,8 @@ export default function FindingCard({ finding, repair, scanned = false, selected
           <button type="button" className="link-button" data-show-finding={finding.finding_id}
             aria-pressed={selected}>
             Show in PDF
+            {/* Every card has this button, so say which finding it is for. */}
+            <span className="visually-hidden">: {issueLabel(finding.issue_type)}, {location}</span>
           </button>
         </div>
       </header>

@@ -6,6 +6,8 @@
   --muted: #5a6273;
   --primary: #1f4fd1;
   --primary-hover: #183fa8;
+  --on-primary: #ffffff;
+  --control-border: #7a8396; /* 3:1 against the page, for control outlines (WCAG 1.4.11) */
   --focus: #1f4fd1;
   --fixable: #146c43;
   --fixable-bg: #e6f4ec;
@@ -29,6 +31,8 @@
     --muted: #a3aaba;
     --primary: #6d93ff;
     --primary-hover: #8eaaff;
+    --on-primary: #12151c; /* white on the light blue was 2.89:1; this is 6.3:1 */
+    --control-border: #646d80;
     --focus: #8eaaff;
     --fixable: #6fd39b;
     --fixable-bg: #173326;
@@ -45,6 +49,7 @@ h1, h2, h3, p { margin: 0; }
 h1 { font-size: 1.75rem; line-height: 1.25; }
 h2 { font-size: 1.15rem; margin-bottom: 1rem; }
 h3 { font-size: 1rem; }
+a { color: var(--primary); } /* the browser's default link blue is unreadable in dark mode */
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
 
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
@@ -53,6 +58,10 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
+/* Headings that receive focus when the screen changes: no outline (they are not controls). */
+[tabindex="-1"]:focus { outline: none; }
+/* A finding card reached from "Go to this finding" gets a visible ring. */
+.finding:focus, .finding:target { box-shadow: 0 0 0 3px var(--focus); }
 
 .page { max-width: 880px; margin: 0 auto; padding: 2.5rem 1rem 4rem; }
 
@@ -74,7 +83,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
   font: inherit; font-weight: 600; border-radius: 8px; padding: 0.65rem 1.25rem;
   cursor: pointer; border: 1px solid transparent;
 }
-.button-primary { background: var(--primary); color: #fff; }
+.button-primary { background: var(--primary); color: var(--on-primary); }
 .button-primary:hover:not(:disabled) { background: var(--primary-hover); }
 .button-primary:disabled { opacity: 0.45; cursor: not-allowed; }
 .button-secondary { background: transparent; color: var(--primary); border-color: var(--primary); }
@@ -85,7 +94,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 /* Upload */
 .upload { max-width: 560px; margin: 0 auto; }
 .dropzone {
-  border: 2px dashed var(--border); border-radius: var(--radius);
+  border: 2px dashed var(--control-border); border-radius: var(--radius);
   padding: 2rem 1rem; text-align: center;
   display: flex; flex-direction: column; align-items: center; gap: 0.75rem;
   transition: border-color 0.15s, background 0.15s;
@@ -93,6 +102,9 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
 .dropzone.is-dragging { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 6%, transparent); }
 .dropzone-icon { width: 44px; height: 44px; fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .dropzone-text { color: var(--muted); }
+/* The real file input is visually hidden, so show its keyboard focus on the visible label. */
+.dropzone:has(input:focus-visible) .button,
+.dropzone .button.is-focused { outline: 3px solid var(--focus); outline-offset: 2px; }
 .hint { font-size: 0.875rem; color: var(--muted); }
 
 .selected-file {
@@ -191,7 +203,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0
   border: 2px solid #e8590c; background: rgb(255 196 0 / 28%);
   box-shadow: 0 0 0 4px rgb(232 89 12 / 22%);
 }
-.icon-button { background: none; border: 1px solid var(--border); border-radius: 8px; color: var(--text); font-size: 1.4rem; line-height: 1; width: 2.25rem; height: 2.25rem; cursor: pointer; }
+.icon-button { background: none; border: 1px solid var(--control-border); border-radius: 8px; color: var(--text); font-size: 1.4rem; line-height: 1; width: 2.25rem; height: 2.25rem; cursor: pointer; }
 .button-small { padding: 0.3rem 0.75rem; font-size: 0.875rem; }
 .button:disabled { opacity: 0.45; cursor: not-allowed; }
 /* Keep the results beside the panel instead of under it. */
@@ -220,3 +232,9 @@ body.viewer-open .page { max-width: calc(880px + var(--viewer-width) + 1rem); pa
 .validation-failed { background: var(--error-bg); color: var(--error); }
 .ai-badge { display: inline-block; margin-left: 0.4rem; font-size: 0.75rem; font-weight: 600; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--review-bg); color: var(--review); white-space: nowrap; }
 .repair-note { font-size: 0.875rem; }
+
+/* Human review list (Phase 6) */
+.review-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
+.review-list li { border-left: 4px solid var(--review); padding: 0.25rem 0 0.25rem 0.85rem; }
+.review-list .review-suggestion { margin-top: 0.25rem; }
+.repair-legend { font-size: 0.9rem; margin-bottom: 0.75rem; }
