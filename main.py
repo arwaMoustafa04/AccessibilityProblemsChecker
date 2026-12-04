@@ -1,7 +1,11 @@
 """HTTP entry point for the PDF accessibility service (pod shared spec v0.5.0)."""
 
 import logging
+import os
+import re
+import subprocess
 import time
+from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, File, Form, Query, Request, UploadFile
@@ -39,6 +43,27 @@ logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("pdf-system")
 
+
+def _service_version() -> str:
+    """The deployed code version: SERVICE_VERSION (set by deploy/setup.sh), else
+    `git describe` of this folder, else "unknown". Sent as X-Service-Version on every
+    response; deliberately not in /health's JSON, which the shared contract fixes."""
+    version = os.environ.get("SERVICE_VERSION", "").strip()
+    if not version:
+        try:
+            proc = subprocess.run(["git", "describe", "--tags", "--always", "--dirty"],
+                                  cwd=Path(__file__).resolve().parent, capture_output=True,
+                                  text=True, timeout=5)
+            version = proc.stdout.strip() if proc.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            version = ""
+    version = re.sub(r"[^A-Za-z0-9._+-]", "", version)[:64]  # a safe header value
+    return version or "unknown"
+
+
+SERVICE_VERSION = _service_version()
+log.info("service starting version=%s spec_version=%s", SERVICE_VERSION, SPEC_VERSION)
+
 store.warm_up()  # measures module-load lines for /test/report in the background
 
 app = FastAPI(
@@ -58,6 +83,7 @@ async def _log_requests(request: Request, call_next):
         log.exception("request method=%s path=%s status=500 crashed",
                       request.method, request.url.path)
         raise
+    response.headers["X-Service-Version"] = SERVICE_VERSION
     ms = (time.perf_counter() - start) * 1000
     level = logging.WARNING if response.status_code >= 500 else logging.INFO
     log.log(level, "request method=%s path=%s status=%d duration_ms=%.0f",

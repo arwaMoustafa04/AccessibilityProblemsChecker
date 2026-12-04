@@ -41,6 +41,12 @@ def test_rate_limit_sends_retry_after() -> None:
     assert re.search(r"add_header Retry-After \d+ always;", SETUP)
 
 
+def test_setup_passes_the_deployed_version_to_the_system() -> None:
+    assert 'SERVICE_VERSION="$(git -C "$APP_DIR" describe --tags --always --dirty' in SETUP
+    unit = re.search(r"pdf-system\.service > /dev/null <<EOF\n(.*?)\nEOF\n", SETUP, re.S)
+    assert unit and "Environment=SERVICE_VERSION=$SERVICE_VERSION" in unit.group(1)
+
+
 def test_plain_http_by_ip_is_not_redirected() -> None:
     default = re.search(r"listen 80 default_server;.*?\n\}", SETUP, re.S)
     assert default, "default HTTP server block not found"
