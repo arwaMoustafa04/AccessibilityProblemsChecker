@@ -1,4 +1,6 @@
 fastapi==0.143.2
+# fastapi needs opentelemetry-api>=1.44 (no upper bound); 1.46.0 changed get_logger() and breaks every request
+opentelemetry-api==1.45.2
 starlette==1.8.0
 pydantic==2.12.3
 uvicorn==0.38.0
