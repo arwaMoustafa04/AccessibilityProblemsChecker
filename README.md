@@ -55,12 +55,13 @@ catalog order, classifies each finding from `catalog.py`, locates it on its page
 builds the report PDF, and returns JSON (or one zip with `output=zip`). The React UI,
 served by nginx, calls the same endpoint and highlights findings in a PDF viewer.
 
-![Deployment and component model, Phase 4](model.png)
+![Deployment and component model, Phase 5](model.png)
 
-![POST /process processing flow, Phase 4](model1.png)
+![POST /process processing flow, Phase 5](model1.png)
 
-The Phase 3 versions of these models (validation only) are kept as `model.png` and
-`model1.png` for comparison.
+The Phase 4 versions of these models (detection only, no repair) are kept as
+[`docs/architecture-phase4.png`](docs/architecture-phase4.png) and
+[`docs/process-flow-phase4.png`](docs/process-flow-phase4.png) for comparison.
 
 ## System interface
 

@@ -112,12 +112,12 @@ export default function PdfViewer({ finding, loadDocument, onClose }) {
         <div className="viewer-pager">
           <button type="button" className="button button-secondary button-small"
             disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
-            ‹ Previous
+            <span aria-hidden="true">‹</span> Previous
           </button>
-          <span>Page {page} of {doc.numPages}</span>
+          <span aria-live="polite">Page {page} of {doc.numPages}</span>
           <button type="button" className="button button-secondary button-small"
             disabled={page >= doc.numPages} onClick={() => setPage((p) => p + 1)}>
-            Next ›
+            Next <span aria-hidden="true">›</span>
           </button>
         </div>
       )}
