@@ -8,6 +8,7 @@ from fastapi import FastAPI, File, Form, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 
+import llm
 from catalog import CHECKS
 from models import (
     CheckList,
@@ -27,6 +28,7 @@ from pipeline import (
     results_zip_name,
     run_pipeline,
 )
+from remediation import ai
 from sessions import SessionExists, UnknownSession, store
 
 SPEC_VERSION = "0.5.0"
@@ -185,20 +187,53 @@ def process_pdf(
         return _process(file, session_id, output)
 
 
+def _ai_status(result: EvaluationResult, activity: llm.RequestActivity) -> str:
+    """off | not_needed | used | partial | fallback, for this request only."""
+    if not ai.available():
+        return "off"
+    llm_text = any(r.method == "llm" for r in result.repairs) or any(
+        f.suggestion_source == "llm" for f in result.findings + result.new_issues_after_repair)
+    trouble = activity.failed + activity.skipped
+    if llm_text or activity.answered:
+        return "partial" if trouble else "used"
+    return "fallback" if trouble else "not_needed"
+
+
+def _summary_fields(result: EvaluationResult, activity: llm.RequestActivity,
+                    duration_ms: float) -> str:
+    """The request-log fields for one processed upload. Never document content: no
+    file name, text, titles or suggestions, only counts, IDs and the file's hash."""
+    def checks(kind: str) -> str:
+        ids = sorted({f.check_id for f in result.findings if f.evaluation_result == kind})
+        return ",".join(ids) or "-"
+    passed = sum(r.validation_result == "passed" for r in result.repairs)
+    verapdf = "skipped" if any("veraPDF was not used" in n for n in result.limitations) else "ran"
+    return (f"outcome={result.outcome} duration_ms={duration_ms:.0f} "
+            f"sha256={result.input.sha256} size_bytes={result.input.size_bytes} "
+            f"checks={len(result.checks_performed)} findings={len(result.findings)} "
+            f"failed_checks={checks('fail')} review_checks={checks('needs_review')} "
+            f"repairs_passed={passed} repairs_failed={len(result.repairs) - passed} "
+            f"new_issues={len(result.new_issues_after_repair)} "
+            f"ai={_ai_status(result, activity)} ai_answered={activity.answered} "
+            f"ai_failed={activity.failed} ai_skipped={activity.skipped} verapdf={verapdf}")
+
+
 def _process(file: UploadFile | None, session_id: str | None, output: str):
     if file is None:
         log.info("process rejected error_code=MISSING_FILE")
         return _error(400, "MISSING_FILE", "Request must include a PDF in the 'file' field.")
     data = file.file.read(MAX_FILE_SIZE_BYTES + 1)
+    start = time.perf_counter()
     try:
-        result = run_pipeline(data, file.filename or "upload.pdf")
+        with llm.track_request() as activity:
+            result = run_pipeline(data, file.filename or "upload.pdf")
     except PipelineError as err:
         log.info("process rejected error_code=%s size_bytes=%d session=%s",
                  err.error_code, len(data), session_id or "-")
         return _error(err.http_status, err.error_code, err.message)
-    log.info("process completed outcome=%s checks=%d findings=%d repairs=%d "
-             "size_bytes=%d output=%s session=%s", result.outcome, len(result.checks_performed),
-             len(result.findings), len(result.repairs), len(data), output, session_id or "-")
+    log.info("process completed %s output=%s session=%s",
+             _summary_fields(result, activity, (time.perf_counter() - start) * 1000),
+             output, session_id or "-")
     if output == "zip":
         name = results_zip_name(result)
         return Response(content=build_results_zip(result, data), media_type="application/zip",
