@@ -52,6 +52,24 @@ If an invariant is broken, that is an incident even if every request returns 200
 
 An incorrect result is the more serious kind: it looks like success.
 
+## Capacity (measured Dec 7, 2026)
+
+Measured with `deploy/load_test.py` on the t3.micro (911 MB RAM, 512 MB swap), AI off.
+
+| PDF | At once | Slowest | Lowest free RAM |
+| --- | --- | --- | --- |
+| 0.1 MB | 4 | 13.1 s | 43 MB |
+| 0.1 MB | 8 | 28.5 s | 11 MB (swap in use) |
+| 17.2 MB | 2 | 17.8 s | 53 MB |
+| 17.2 MB | 4 | 70.8 s | 0 MB (419 MB swap in use) |
+
+Memory, not CPU, is the limit: about 300 MB is free at idle, every upload costs ~70 MB
+(likely the veraPDF Java process) and a 17 MB PDF about 230 MB. nginx therefore allows
+2 parallel uploads per client. The app keeps some memory after large uploads; restarting
+pdf-system returns it. More capacity needs a larger instance or a queue (not free).
+Re-test after changes: `python deploy/load_test.py http://127.0.0.1:8001 <pdf> --levels 1 2 4`
+(on the server; tell Team 3 first).
+
 ## Quick switches (no code change)
 
 Edit `/etc/pdf-system.env` on the server (`sudo nano /etc/pdf-system.env`), then restart:
