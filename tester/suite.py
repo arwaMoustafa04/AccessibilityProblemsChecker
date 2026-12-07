@@ -17,6 +17,7 @@ import hashlib
 import io
 import json
 import re
+import time
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -24,11 +25,13 @@ from pathlib import Path
 
 import httpx
 import pikepdf
+import pymupdf
 
 # Tests planned for a later phase are reported as "skip" until the pod reaches it.
-CURRENT_PHASE = 5
+CURRENT_PHASE = 6
 
 PROJECT_CALL_TIMEOUT_SECONDS = 60.0
+REQUEST_INTERVAL_SECONDS = 1.1  # stay below the deployed 60 requests/minute limit
 MAX_FILE_SIZE_BYTES = 20_971_520
 
 # Pod-defined component list and acceptance criteria (openapi.yaml, x-pod-testing).
@@ -108,16 +111,24 @@ class Context:
     client: httpx.Client
     target_url: str
     session_id: str
+    _last_request: float | None = field(default=None, init=False, repr=False)
+
+    def _pace(self) -> None:
+        if self._last_request is not None:
+            time.sleep(max(0.0, REQUEST_INTERVAL_SECONDS - (time.monotonic() - self._last_request)))
+        self._last_request = time.monotonic()
 
     def url(self, path: str) -> str:
         return self.target_url.rstrip("/") + path
 
     def get(self, path: str) -> httpx.Response:
+        self._pace()
         return self.client.get(self.url(path), timeout=PROJECT_CALL_TIMEOUT_SECONDS)
 
     def process(self, data: bytes | None, name: str = "test.pdf",
                 content_type: str = "application/pdf",
                 output: str | None = None) -> httpx.Response:
+        self._pace()
         files = {"file": (name, data, content_type)} if data is not None else None
         form = {"session_id": self.session_id}
         if output is not None:
@@ -434,7 +445,7 @@ def expect_findings(body: dict, expected: dict[str, str], page: int | None = Non
                 raise Mismatch(f"Expected {check_id} classified {classification}; "
                                f"received {f.get('classification')}.")
             allowed = ({"needs_human_review"} if classification == "human_review"
-                       else {"detected", "fixed"})
+                       else {"detected", "fixed", "needs_human_review"})
             if f.get("status") not in allowed:
                 raise Mismatch(f"Expected {check_id} status in {sorted(allowed)}; "
                                f"received {f.get('status')}.")
@@ -680,6 +691,101 @@ def t_language_and_title_repaired(ctx: Context) -> str:
 
 
 
+# Phase 6: explicit acceptance checks for the remaining design requirements.
+def t_valid_supported_pdf(ctx: Context) -> str:
+    sent = clean_pdf()
+    body = expect_evaluation(ctx.process(sent), sent)
+    decode_pdf(body["output_pdf"], "output_pdf")
+    decode_pdf(body["report_pdf"], "report_pdf")
+    return "REQ-01: supported PDF accepted, evaluated, and both artifacts returned."
+
+
+def t_all_checks_and_wcag(ctx: Context) -> str:
+    sent = fixture("accessibilityIssues.pdf")
+    body = expect_evaluation(ctx.process(sent), sent)
+    if (len(body["checks_performed"]) != 8
+            or set(body["checks_performed"]) != set(EXPECTED_CHECKS)):
+        raise Mismatch("REQ-03: all eight checks must run exactly once.")
+    if not body["findings"]:
+        raise Mismatch("REQ-03: the known-issue fixture must produce findings.")
+    for f in body["findings"] + body["new_issues_after_repair"]:
+        expected = EXPECTED_CHECKS.get(f.get("check_id"))
+        if not expected or (f.get("wcag_criterion"), f.get("wcag_level")) != expected[:2]:
+            raise Mismatch("REQ-03: finding has an unknown check or incorrect WCAG mapping.")
+    return "REQ-03: all eight checks performed and findings mapped to agreed WCAG criteria."
+
+
+def t_actionable_findings(ctx: Context) -> str:
+    sent = fixture("accessibilityIssues.pdf")
+    body = expect_evaluation(ctx.process(sent), sent)
+    if not body["findings"]:
+        raise Mismatch("REQ-04: the known-issue fixture must produce findings.")
+    with pikepdf.open(io.BytesIO(sent)) as pdf:
+        pages = len(pdf.pages)
+    for f in body["findings"] + body["new_issues_after_repair"]:
+        loc = f.get("location") or {}
+        if not all(isinstance(f.get(k), str) and f[k].strip()
+                   for k in ("finding_id", "issue_type", "wcag_criterion", "fix_description")):
+            raise Mismatch("REQ-04: finding lacks an issue, requirement, or explanation.")
+        if f.get("evaluation_result") not in {"fail", "needs_review"}:
+            raise Mismatch("REQ-04: finding lacks a valid evaluation result.")
+        if not isinstance(loc.get("description"), str) or not loc["description"].strip():
+            raise Mismatch("REQ-04: finding lacks a location description.")
+        page = loc.get("page")
+        if page is not None and (type(page) is not int or not 1 <= page <= pages):
+            raise Mismatch("REQ-04: finding page is outside the evaluated PDF.")
+        if page is None and not loc.get("object_ref"):
+            raise Mismatch("REQ-04: document-level finding lacks an object reference.")
+    return "REQ-04: findings identify the issue, requirement, location and evaluation result."
+
+
+def t_issue_classification(ctx: Context) -> str:
+    sent = fixture("accessibilityIssues.pdf")
+    body = expect_evaluation(ctx.process(sent), sent)
+    seen = set()
+    for f in body["findings"] + body["new_issues_after_repair"]:
+        expected = EXPECTED_CHECKS.get(f.get("check_id"))
+        if not expected or f.get("classification") != expected[2]:
+            raise Mismatch("REQ-05: finding classification differs from the shared catalog.")
+        seen.add(f["classification"])
+        if (f["classification"] == "human_review"
+                or f.get("issue_type") == "text_language_not_determinable"):
+            if (f.get("status") != "needs_human_review"
+                    or f["finding_id"] not in body["human_review_items"]):
+                raise Mismatch("REQ-05: uncertain findings must stay in human review.")
+    if seen != {"auto_fixable", "human_review"}:
+        raise Mismatch("REQ-05: fixture must exercise both classifications.")
+    return "REQ-05: both classifications checked; human judgment is preserved."
+
+
+def t_report_non_certification(ctx: Context) -> str:
+    sent = fixture("goodAccessible.pdf")
+    body = expect_evaluation(ctx.process(sent), sent)
+    if body["compliance_statement"] != COMPLIANCE_STATEMENT:
+        raise Mismatch("REQ-14: JSON must contain the non-certification statement.")
+    report = decode_pdf(body["report_pdf"], "report_pdf")
+    try:
+        with pymupdf.open(stream=report, filetype="pdf") as pdf:
+            text = " ".join(" ".join(p.get_text() for p in pdf).split())
+    except Exception as exc:
+        raise Mismatch("REQ-14: report PDF could not be read.") from exc
+    if COMPLIANCE_STATEMENT not in text:
+        raise Mismatch("REQ-14: report PDF lacks the non-certification statement.")
+    # Check generated prose, including findings; ignore the mandatory disclaimer itself.
+    prose = json.dumps({k: v for k, v in body.items()
+                        if k not in {"output_pdf", "report_pdf", "input"}}) + " " + text
+    if re.search(r"\b(?:is|are|certified(?: as)?|fully)\s+(?:fully\s+)?ADA[- ]compliant\b",
+                 prose, re.I):
+        raise Mismatch("REQ-14: generated results contain an affirmative compliance claim.")
+    return "REQ-14: JSON and report PDF disclose that results are not certification."
+
+
+def t_just_below_limit(ctx: Context) -> str:
+    sent = pdf_of_exact_size(MAX_FILE_SIZE_BYTES - 1)
+    expect_evaluation(ctx.process(sent), sent)
+    return "REQ-15: valid PDF one byte below 20 MB accepted (exact/above tested by T-12/T-11)."
+
+
 @dataclass(frozen=True)
 class TestCase:
     test_id: str
@@ -737,6 +843,12 @@ SUITE: list[TestCase] = [
     *(TestCase(test_id, POD_TESTS[test_id], ("COMP-DETECTION", "COMP-CLASSIFICATION"),
                ("AC-03", "AC-04", "AC-07"), phase=5) for test_id in POD_CASES),
     TestCase("T-34", t_unreadable_scan_rejected, ("COMP-VALIDATION",), ("AC-02",), phase=5),
+    TestCase("T-35", t_valid_supported_pdf, ("COMP-VALIDATION", "COMP-REPORT"), ("AC-01",), phase=6),
+    TestCase("T-36", t_all_checks_and_wcag, ("COMP-DETECTION",), ("AC-03",), phase=6),
+    TestCase("T-37", t_actionable_findings, ("COMP-REPORT",), ("AC-03", "AC-07"), phase=6),
+    TestCase("T-38", t_issue_classification, ("COMP-CLASSIFICATION",), ("AC-04",), phase=6),
+    TestCase("T-39", t_report_non_certification, ("COMP-REPORT",), ("AC-09",), phase=6),
+    TestCase("T-40", t_just_below_limit, ("COMP-VALIDATION",), ("AC-10",), phase=6),
 ]
 
 
@@ -744,10 +856,16 @@ SUITE: list[TestCase] = [
 # The design requirements our team lists for the current milestone, and the tests that
 # evaluate each. coverage.model counts how many of them the suite evaluated. This is the
 # single source of the mapping; docs/model-coverage.md must match it (test_tester.py).
-DESIGN_VERSION = "Phase 2 design (requirements REQ-01 to REQ-17), Phase 5 milestone subset"
+DESIGN_VERSION = "Phase 2 design (requirements REQ-01 to REQ-17), Phase 6 full requirement set"
 MODEL_MAPPING_URL = ("https://github.com/arwaMoustafa04/AccessibilityProblemsChecker/blob/main/"
                      "docs/model-coverage.md")
 MODEL_REQUIREMENTS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "REQ-01": ("Accept supported PDFs and begin evaluation", ("T-35",)),
+    "REQ-03": ("Run all eight checks and map findings to WCAG", ("T-36",)),
+    "REQ-04": ("Record actionable issue details and locations", ("T-37",)),
+    "REQ-05": ("Classify every issue and preserve human review", ("T-38",)),
+    "REQ-14": ("Never present automated results as ADA certification", ("T-05", "T-39")),
+    "REQ-15": ("Accept PDFs up to 20 MB and reject larger files", ("T-11", "T-12", "T-40")),
     "REQ-02": ("Reject unsupported input with a reason, including scanned PDFs",
                ("T-06", "T-07", "T-08", "T-09", "T-10", "T-21", "T-22", "T-34")),
     "REQ-06": ("Never auto-fix issues that need human judgment",
