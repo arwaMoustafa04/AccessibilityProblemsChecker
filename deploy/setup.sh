@@ -13,7 +13,7 @@
 # http://<DOMAIN>/ are sent to HTTPS.
 #
 # Rate limiting (nginx, per client IP): POST /system/process 60 per minute (bursts of
-# 30 allowed, 8 at once) and POST /tester/test/run 6 per minute. Over the limit, the
+# 30 allowed, 2 at once) and POST /tester/test/run 6 per minute. Over the limit, the
 # client gets HTTP 503 with the shared JSON error body (error_code EXTERNAL_SERVICE_UNAVAILABLE) and
 # a Retry-After header. A normal tester run stays well under these limits.
 #
@@ -34,6 +34,18 @@ VENV="$APP_DIR/.venv"
 echo "==> Installing system packages (python, nginx, curl)"
 sudo apt-get update -y
 sudo apt-get install -y python3 python3-venv python3-pip nginx curl
+
+echo "==> Swap (512 MB overflow memory; the t3.micro has 1 GiB RAM)"
+# Skipped when any swap is already active or /swapfile exists, so re-runs change nothing.
+if [ -z "$(swapon --show --noheadings)" ] && [ ! -f /swapfile ]; then
+    sudo fallocate -l 512M /swapfile
+    sudo chmod 600 /swapfile
+    sudo mkswap /swapfile
+    sudo swapon /swapfile
+    grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+    echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-swap.conf > /dev/null
+    sudo sysctl -p /etc/sysctl.d/99-swap.conf
+fi
 
 echo "==> Creating Python environment in $VENV"
 python3 -m venv "$VENV"
@@ -184,7 +196,7 @@ location @pdf_busy {
 
 location = /system/process {
     limit_req zone=pdf_process burst=30 nodelay;
-    limit_conn pdf_conn 8;
+    limit_conn pdf_conn 2;
     error_page 503 = @pdf_busy;
     rewrite ^/system(/.*)$ $1 break;
     proxy_pass http://127.0.0.1:8001;
