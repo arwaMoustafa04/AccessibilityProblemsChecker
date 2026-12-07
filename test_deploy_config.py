@@ -56,6 +56,16 @@ def test_live_check_workflow_runs_daily_and_on_demand() -> None:
     assert workflow["concurrency"]["group"] == "live-check"
 
 
+def test_uptime_workflow_runs_every_15_minutes_and_on_demand() -> None:
+    path = ROOT / ".github" / "workflows" / "uptime-check.yml"
+    assert path.is_file(), "uptime workflow missing"
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    triggers = workflow[True]  # YAML 1.1 reads the key "on" as True
+    assert triggers["schedule"][0]["cron"] == "*/15 * * * *"
+    assert "workflow_dispatch" in triggers
+    assert workflow["env"]["SYSTEM_URL"] == "http://3.15.117.84/system"  # plain HTTP by IP
+
+
 def test_plain_http_by_ip_is_not_redirected() -> None:
     default = re.search(r"listen 80 default_server;.*?\n\}", SETUP, re.S)
     assert default, "default HTTP server block not found"
