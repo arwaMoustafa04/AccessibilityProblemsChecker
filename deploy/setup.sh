@@ -166,8 +166,8 @@ EOF
 # the HTTPS server, so both always serve the same thing.
 sudo tee /etc/nginx/snippets/pdf-accessibility.conf > /dev/null <<'EOF'
 client_max_body_size 100m;    # larger than 20 MB, so the app (not nginx) returns the JSON 413
-proxy_read_timeout 2100s;     # worst-case tester run: 34 calls x 60 s + 10 s report = 2050 s
-proxy_send_timeout 2100s;
+proxy_read_timeout 2500s;     # 40 calls x 60 s + pacing + report, under 2500 s
+proxy_send_timeout 2500s;
 proxy_set_header Host $host;
 proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 proxy_set_header X-Forwarded-Proto $scheme;
