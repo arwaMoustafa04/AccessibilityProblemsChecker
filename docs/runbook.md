@@ -39,6 +39,10 @@ If an invariant is broken, that is an incident even if every request returns 200
 - **Daily correctness:** the GitHub Actions workflow **Live check**
   (`.github/workflows/live-check.yml`). It runs our tester against the deployed system
   every day at 09:17 UTC, and on demand with **Run workflow**.
+- **Uptime (every 15 minutes):** the GitHub Actions workflow **Uptime check**
+  (`.github/workflows/uptime-check.yml`) checks that the system, the tester and the web UI
+  answer; a failed run means something is down. GitHub can start scheduled runs a few
+  minutes late.
 
 ## A failed request or an incorrect result?
 
@@ -112,11 +116,12 @@ also returns 200.
 
 ## Who
 
-- **Watches the Live check:** TDMMelody (Person 4, deployment). GitHub emails a failed
-  *scheduled* run only to the user who last changed the cron schedule in
-  `.github/workflows/live-check.yml` (in practice, whoever last pushed a change to that
-  file). If someone else edits that file, the emails go to them instead; say so in the
-  team chat, or have the watcher re-push the change.
+- **Watches the Live check and the Uptime check:** TDMMelody (Person 4, deployment).
+  GitHub emails a failed *scheduled* run of each workflow only to the user who last
+  changed that workflow's cron line (`.github/workflows/live-check.yml`,
+  `.github/workflows/uptime-check.yml`; in practice, whoever last pushed a change to that
+  file). If someone else edits one of these files, its emails go to them instead; say so
+  in the team chat, or have the watcher re-push the change.
 - **Notify:** Team 3 (our pod partner), because their tester and the course registry use
   `http://3.15.117.84/system` and `/tester`. Tell them when the service is down or giving
   wrong results, and again when it is recovered. Also tell our own team.

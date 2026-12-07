@@ -1,0 +1,51 @@
+name: Uptime check
+
+# Fast "is it up?" probe of the DEPLOYED services, every 15 minutes. It only checks that
+# the system, the tester and the web UI answer; correctness is the daily Live check's job.
+# Cheap: 3 small GET requests, no uploads, no AI calls.
+#
+# GitHub emails a failed scheduled run to the person who last changed this file's cron
+# line (see docs/runbook.md). GitHub can start scheduled runs late when it is busy, and
+# it pauses schedules in public repos after 60 days without commits.
+on:
+  schedule:
+    - cron: "*/15 * * * *"   # every 15 minutes
+  workflow_dispatch:           # "Run workflow" button
+
+concurrency:
+  group: uptime-check
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SYSTEM_URL: http://3.15.117.84/system
+  TESTER_URL: http://3.15.117.84/tester
+  UI_URL: http://3.15.117.84/
+
+jobs:
+  uptime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: System, tester and UI answer
+        run: |
+          # --retry: one slow or dropped answer is not an outage; fail only if it keeps failing.
+          check() {
+            if curl -fsS -o /dev/null --max-time 20 --retry 2 --retry-delay 20 --retry-all-errors "$2"; then
+              echo "OK   $1 ($2)"
+            else
+              echo "DOWN $1 ($2)"; echo "DOWN $1" >> down.txt
+            fi
+          }
+          check "system /health" "$SYSTEM_URL/health"
+          check "tester"         "$TESTER_URL/openapi.json"
+          check "web UI"         "$UI_URL"
+          curl -sI --max-time 20 "$SYSTEM_URL/health" | grep -i '^x-service-version' || true
+          if [ -f down.txt ]; then
+            echo "## Uptime check: DOWN" >> "$GITHUB_STEP_SUMMARY"
+            cat down.txt >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "## Uptime check: all up" >> "$GITHUB_STEP_SUMMARY"
