@@ -314,9 +314,10 @@ coverage 1435/1837. Rerun against the deployed system once Phase 5 is deployed.
   CHK-COLOR/CHK-SENSORY rewrites are suggestions only by default (REQ-06, AC-04); image and
   link text is written into the PDF only with `AI_WRITE_HUMAN_REVIEW_FIXES=true`. A rule-based
   title is only as good as page 1's largest heading or the file name, and a language
-  detected from very little text is assumed (`en-US`) and flagged for review. An
-  auto-fixable finding with no repair (e.g. veraPDF's `text_language_not_determinable`)
-  stays `detected`.
+  detected from very little text is assumed (`en-US`) and flagged for review. Other
+  auto-fixable findings without a repair stay `detected`. veraPDF's
+  `text_language_not_determinable` instead stays `needs_human_review`, with a
+  detected-language suggestion when confidence is sufficient (LIM-06).
 - **Textless PDFs**, including blank files, return 422 `NO_TEXT_LAYER`. Mixed PDFs
   are accepted with scanned pages listed in limitations. OCR is out of scope.
 - **Speed:** veraPDF adds about 2-4 s per `/process` call, and processing time grows
