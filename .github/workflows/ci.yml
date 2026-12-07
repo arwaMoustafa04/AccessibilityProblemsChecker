@@ -51,7 +51,10 @@ jobs:
 
       - name: Unit and integration tests (system + tester)
         timeout-minutes: 10
-        run: python -m pytest -v -o faulthandler_timeout=90
+        run: |
+          python -m coverage run -m pytest -v -o faulthandler_timeout=90
+          python -m coverage report
+          python -m coverage json -o coverage.json
 
       - name: Start the system
         run: |

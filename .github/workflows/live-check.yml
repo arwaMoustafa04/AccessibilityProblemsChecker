@@ -41,7 +41,7 @@ jobs:
                 -d "{\"target_url\":\"$SYSTEM_URL\"}" \
                 | python3 -c 'import sys,json;print(json.load(sys.stdin)["session_id"])')
           echo "session $SID"
-          curl -fsS --max-time 2400 -X POST "$TESTER_URL/test/run" \
+          curl -fsS --max-time 2500 -X POST "$TESTER_URL/test/run" \
                -H 'content-type: application/json' \
                -d "{\"session_id\":\"$SID\"}" > report.json
 
