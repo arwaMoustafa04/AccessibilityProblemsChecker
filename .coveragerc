@@ -1,0 +1,14 @@
+[run]
+source = .
+omit =
+    test_*.py
+    */test_*.py
+    test_fixtures/*
+    tester/fixtures/*
+    contract_report.py
+    deploy/*
+
+[report]
+precision = 2
+fail_under = 74
+show_missing = True

@@ -38,12 +38,12 @@ Elastic IP) behind nginx, with veraPDF (Java) on the same instance; see
 
 **Access / run notes (as in the registry):** no authentication. Base URLs have no
 trailing slash. Maximum times: system `/test/setup` 10 s; tester `/test/setup` 15 s;
-tester `/test/run` at most 34 project calls × 60 s plus 10 s for the target's
-`/test/report` (≈ 35 min worst case); a normal run against our system takes under a minute.
+tester `/test/run` at most 40 project calls × 60 s plus pacing and 10 s for the target's
+`/test/report` (under 42 min worst case); actual time depends on PDF processing and AI availability.
 **Rate limits** (per client IP, nginx): `POST /system/process` 60 per minute with bursts
 of 30 and 8 at once; `POST /tester/test/run` 6 per minute with bursts of 3. Over the limit the response is
 HTTP 503 with the shared JSON error body (`EXTERNAL_SERVICE_UNAVAILABLE`) and `Retry-After: 30`. A full
-tester run (ours: 34 calls) stays under the limits; send requests one at a time.
+tester run (ours: 40 calls) stays under the limits; send requests one at a time.
 
 ## Architecture
 
@@ -227,10 +227,10 @@ error source; code, component and system coverage).
 | Endpoint | What it does |
 |---|---|
 | `POST /test/setup` | `{"target_url": "<system base URL>"}` → creates a session, calls the target's `/test/setup`, returns 201 `{"session_id"}` |
-| `POST /test/run` | `{"session_id"}` → runs T-01 to T-34 once, reads the target's `/test/report`, returns the full report |
+| `POST /test/run` | `{"session_id"}` → runs T-01 to T-40 once, reads the target's `/test/report`, returns the full report |
 | `GET /test/report?session_id=...` | Returns the stored report (409 until the run ends) |
 
-The 34 tests (`tester/suite.py`):
+The 40 tests (`tester/suite.py`):
 
 | Test | Checks | Acceptance criteria |
 |---|---|---|
@@ -261,6 +261,12 @@ The 34 tests (`tester/suite.py`):
 | T-25 | Generated tagged PDF: `/Lang` "en_US" and title "Untitled" repaired to a valid tag and a real title, re-validated (**Phase 5**) | AC-05, AC-06 |
 | T-26 to T-33 | Pod test set from Team 3 (`pod/wcag-*.pdf`, one WCAG issue per file): the intended check is found with the right classification: 1.1.1 → CHK-NONTEXT, 1.3.1 → CHK-STRUCTURE, 1.3.3 → CHK-SENSORY, 1.4.1 → CHK-COLOR, 2.4.4 → CHK-LINK, 2.4.6 → CHK-HEADINGS (human_review); 2.4.2 → CHK-TITLE, 3.1.1 → CHK-LANG (auto_fixable) (**Phase 5**) | AC-03, AC-04, AC-07 |
 | T-34 | `pod/ocr-unreadable-scan.pdf` (simulated faded scan, no text layer) → 422 `NO_TEXT_LAYER` (**Phase 5**) | AC-02 |
+| T-35 | Supported PDF accepted, evaluated and both artifacts returned (REQ-01) | AC-01 |
+| T-36 | All eight checks run exactly once; every finding has the agreed WCAG mapping (REQ-03) | AC-03 |
+| T-37 | Issue, location, requirement and evaluation result are actionable (REQ-04) | AC-03, AC-07 |
+| T-38 | Both issue classifications and unresolved review status (REQ-05) | AC-04 |
+| T-39 | Non-certification statement in JSON **and extracted report PDF text** (REQ-14) | AC-09 |
+| T-40 | Valid PDF one byte below 20 MB; T-11/T-12 cover above/exactly (REQ-15) | AC-10 |
 
 Named files are the team's shared test set in `tester/fixtures/` (its README gives each
 file's expected result); the no-file, corrupted and exact-size cases are generated in code.
@@ -268,7 +274,7 @@ Tests for later phases report `skip` until `CURRENT_PHASE` in `tester/suite.py` 
 
 **Model coverage** (Phase 5+, course spec): when the tester runs against **our own
 system** it adds `coverage.model`: how many of the design requirements we list for this
-milestone (REQ-02, 06, 07, 08, 09, 10, 11, 12, 13, 16, 17) the suite evaluated. The
+milestone (REQ-01 through REQ-17) the suite evaluated. The
 requirement-to-test mapping is [`docs/model-coverage.md`](docs/model-coverage.md) (source:
 `MODEL_REQUIREMENTS` in `tester/suite.py`). "Own system" means the target URL is in
 `OWN_SYSTEM_URLS` (comma-separated; default `http://3.15.117.84/system`); for any other
@@ -333,8 +339,9 @@ coverage 1435/1837. Rerun against the deployed system once Phase 5 is deployed.
   on a hostname (free Let's Encrypt certificate), but plain HTTP by IP address is kept
   so podmates' testers keep working; requests are rate-limited per IP (see above).
 - **500 responses** are in the contract but cannot be triggered from outside, so they
-  are not exercised by the tester or the conformance report. A 503 can be produced by
-  exceeding the rate limit.
+  are tested by controlled exception injection in `test_phase6.py`, including JSON
+  and ZIP requests, alongside 503 handling. The live tester does not deliberately
+  crash or overload the service. nginx rate-limit configuration has separate tests.
 - Uploads are limited to 20 MB (nginx allows 100 MB, so the 413 comes from the app as JSON).
 
 ## Code layout
@@ -351,7 +358,7 @@ coverage 1435/1837. Rerun against the deployed system once Phase 5 is deployed.
 - `sessions.py`: test sessions and per-session code coverage (coverage.py)
 - `contract_report.py`: contract-conformance table for any deployed system
 - `tester/app.py`: tester endpoints, sessions, report, coverage aggregation
-- `tester/suite.py`: the 25 test cases (`CURRENT_PHASE = 5`)
+- `tester/suite.py`: the 40 test cases (`CURRENT_PHASE = 6`)
 - `deploy/setup.sh`: EC2 install (venv, veraPDF, UI build, systemd services, nginx)
 - `frontend/`: React + Vite web UI (upload, results, PDF viewer with highlights)
 - `.github/workflows/ci.yml`: ruff, mypy, OpenAPI validation, pip-audit, pytest, conformance report, full tester run
@@ -365,7 +372,7 @@ coverage 1435/1837. Rerun against the deployed system once Phase 5 is deployed.
 custom roles, MCID scoping, artifacts, repeated images, table nesting, response/report
 contents, and mixed review findings with flagged automatic repairs.
 
-With all eight checks registered and `CURRENT_PHASE = 5` in `tester/suite.py`, the
+With all eight checks registered and `CURRENT_PHASE = 6` in `tester/suite.py`, the
 shared tester's full-detection test (T-13) and repair test (T-14) run and pass.
 
 ## Run locally
@@ -401,7 +408,7 @@ nginx, Java and veraPDF (`/opt/verapdf`), creates the venv, builds the React UI 
 `/var/www/pdf-ui`, and sets up two systemd services (`pdf-system` on port 8001,
 `pdf-tester` on 8002) that restart automatically. nginx maps `/system/` and `/tester/`
 to them, serves the UI at `/system/ui/` (the bare `/system` redirects there) and at `/`,
-with `client_max_body_size 100m` and a 2100 s read timeout. The veraPDF and UI steps are
+with `client_max_body_size 100m` and a 2500 s read timeout. The veraPDF and UI steps are
 optional (`SKIP_VERAPDF=1`, `SKIP_UI=1`); if one fails, the API and tester still deploy.
 Logs: `sudo journalctl -u pdf-system -u pdf-tester`. Each response carries the deployed
 version in the `X-Service-Version` header. A daily GitHub Actions workflow (**Live check**)
@@ -462,3 +469,36 @@ parent entries, byte preservation when repairs are off, identical rendered pages
 human-review statuses, fallback behavior, image caps, API version and error schemas.
 AI responses are mocked in these tests; they do not validate a live model's semantic
 accuracy. Run `python -m pytest` for the full regression suite.
+
+
+### Phase 6 verification (Person 2)
+
+`CURRENT_PHASE = 6`; the tester maps all 17 design requirements in
+[docs/model-coverage.md](docs/model-coverage.md). Uncertain veraPDF language findings
+now contain an offline detected-language suggestion when confidence is sufficient.
+They remain `needs_review` / `needs_human_review`, are listed in `human_review_items`,
+and are never automatically repaired. If detection is uncertain, the suggestion
+requests manual review instead of assuming English.
+
+Run the local checks from the repository root:
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m coverage run -m pytest -q
+python -m coverage report
+```
+
+CI enforces at least **74% statement coverage**, above the 73% target, across system
+and tester Python code. `.coveragerc` excludes tests, PDF fixture generators, and
+standalone deployment/contract scripts; it does not exclude application branches.
+This test-run measurement differs from `/test/report`, which measures only code
+executed during one tester session. See [Phase 6 evidence](docs/phase6-testing.md).
+All parametrized cases containing large data must have short explicit `ids=[...]`.
+
+**Final live run:** wait until this branch is merged and deployed. Confirm the
+`X-Service-Version` header identifies the deployed merge before using the tester.
+The tester spaces request starts at least 1.1 seconds apart.
+Run one tester session at a time against `http://3.15.117.84/system`; never run a
+second suite or parallel uploads alongside it. Use the commands in the Tester
+section (setup, run, report sequentially). If nginx returns 503, respect its
+`Retry-After` value; do not treat rate limiting as an accessibility result.
