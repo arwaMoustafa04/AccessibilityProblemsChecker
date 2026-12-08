@@ -297,7 +297,7 @@ def test_pdf_missing_title_and_language_is_repaired(repairs_on, post_pdf) -> Non
         # there is too little text to detect a language, so en-US is assumed (and noted).
         assert str(pdf.docinfo["/Title"]) == "Annual report"
         assert str(pdf.Root.Lang) == "en-US"
-    assert any("en-US was assumed" in line for line in body["limitations"])
+    assert "Language defaulted to en-US (low confidence, please review)." in body["limitations"]
     by_id = {f["finding_id"]: f for f in body["findings"]}
     for r in body["repairs"]:
         assert r["method"] == "rule"

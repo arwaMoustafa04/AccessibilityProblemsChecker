@@ -40,6 +40,7 @@ class RepairAction:
     action: str  # plain-words description, e.g. 'Set document language to "en-US"'
     applied_text: str | None = None  # the text written into the PDF, if any
     method: Literal["rule", "llm"] = "rule"  # "llm" when applied_text came from an LLM
+    review_note: str | None = None  # confidence note for the finding and limitations
 
 
 @dataclass

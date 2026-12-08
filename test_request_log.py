@@ -3,14 +3,18 @@ counted per request (two uploads running at the same time never mix their counts
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
 import re
 import threading
 import urllib.error
+import zipfile
+from pathlib import Path
 
 import pikepdf
+import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
@@ -45,7 +49,8 @@ def _fields(caplog, sha256: str) -> dict[str, str]:
 @pytest.fixture(autouse=True)
 def clean_llm(monkeypatch):
     for name in ("LLM_API_KEY", "LLM_MOCK", "LLM_ENABLED", "LLM_BASE_URL", "LLM_CACHE_DIR",
-                 "LLM_FALLBACK_MODELS", "LLM_MAX_PER_DAY", "LLM_MAX_PER_MINUTE"):
+                 "LLM_FALLBACK_MODELS", "LLM_MAX_PER_DAY", "LLM_MAX_PER_MINUTE",
+                 "LLM_MAX_CALLS_PER_REQUEST", "LLM_REQUEST_BUDGET_SECONDS"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(llm.time, "sleep", lambda s: None)
     monkeypatch.setattr(pipeline, "ENABLE_REPAIRS", True)
@@ -67,6 +72,7 @@ def test_log_line_has_every_field_and_no_document_content(caplog) -> None:
                 "new_issues", "ai", "ai_answered", "ai_failed", "ai_skipped", "verapdf"):
         assert key in fields, key
     assert fields["ai"] == "off"  # no API key in tests
+    assert "AI was skipped because no model provider is configured." in response.json()["limitations"]
     assert "CHK-TITLE" in fields["failed_checks"].split(",")
     assert int(fields["repairs_passed"]) >= 1 and fields["repairs_failed"] == "0"
     assert fields["verapdf"] in ("ran", "skipped")
@@ -100,10 +106,12 @@ def test_ai_status_is_per_request_when_uploads_overlap(monkeypatch, caplog) -> N
     monkeypatch.setattr(llm.urllib.request, "urlopen", fake_urlopen)
     working, failing = _pdf("Working library hours"), _pdf("Failing library hours")
     statuses: dict[str, int] = {}
+    limitations: dict[str, list[str]] = {}
 
     def upload(name: str, data: bytes) -> None:
         resp = client.post("/process", files={"file": (f"{name}.pdf", data, "application/pdf")})
         statuses[name] = resp.status_code
+        limitations[name] = resp.json()["limitations"]
 
     threads = [threading.Thread(target=upload, args=("w", working)),
                threading.Thread(target=upload, args=("f", failing))]
@@ -120,3 +128,58 @@ def test_ai_status_is_per_request_when_uploads_overlap(monkeypatch, caplog) -> N
     assert int(ok["ai_answered"]) >= 1
     assert (bad["ai"], bad["ai_answered"]) == ("fallback", "0")
     assert int(bad["ai_failed"]) >= 1
+    assert not any("AI response was unavailable" in note for note in limitations["w"])
+    assert any("AI response was unavailable" in note for note in limitations["f"])
+
+
+@pytest.mark.parametrize(("env", "expected"), [
+    ({"LLM_ENABLED": "false"}, "AI was skipped because it is disabled."),
+    ({"LLM_MAX_CALLS_PER_REQUEST": "0"}, "AI calls were skipped after the upload's AI budget was reached."),
+    ({"LLM_MAX_PER_MINUTE": "0"}, "AI was rate-limited by the service or model provider."),
+])
+def test_ai_skip_reasons(monkeypatch, env, expected) -> None:
+    monkeypatch.setenv("LLM_API_KEY", "test-key")
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(llm.urllib.request, "urlopen", pytest.fail)
+    response = client.post("/process", files={"file": ("sample.pdf", _pdf("Library hours"))})
+    assert response.status_code == 200
+    assert any(note.startswith(expected) for note in response.json()["limitations"])
+
+
+def test_provider_rate_limit_and_cooldown_in_all_artifacts(monkeypatch) -> None:
+    monkeypatch.setenv("LLM_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_FALLBACK_MODELS", "")
+    calls = []
+
+    def rate_limited(request, timeout):
+        calls.append(request.full_url)
+        raise urllib.error.HTTPError(request.full_url, 429, "rate limited", {"Retry-After": "60"}, None)
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", rate_limited)
+    files = {"file": ("sample.pdf", _pdf("Library hours"))}
+    response = client.post("/process", files=files)
+    zipped = client.post("/process", files=files, data={"output": "zip"})
+    assert response.status_code == zipped.status_code == 200
+    body = response.json()
+    note = next(n for n in body["limitations"] if "AI was rate-limited" in n)
+    with zipfile.ZipFile(io.BytesIO(zipped.content)) as archive:
+        saved = json.loads(archive.read("result.json"))
+        assert note in saved["limitations"]
+        pdf_bytes = archive.read(saved["report_pdf"]["file_name"])
+    assert len(calls) == 1  # the ZIP upload sees the cooldown without a provider call
+    for pdf in (pdf_bytes, base64.b64decode(body["report_pdf"]["content_base64"])):
+        with pymupdf.open(stream=pdf) as report:
+            report_text = " ".join(" ".join(page.get_text() for page in report).split())
+            assert note in report_text
+
+
+def test_partial_ai_when_upload_budget_runs_out(monkeypatch) -> None:
+    monkeypatch.setenv("LLM_MAX_CALLS_PER_REQUEST", "1")
+    monkeypatch.setenv("LLM_API_KEY", "test-key")
+    monkeypatch.setattr(llm, "_post", lambda *args: "Campus Library Services")
+    pdf = Path("tester/fixtures/accessibilityIssues.pdf").read_bytes()
+    response = client.post("/process", files={"file": ("issues.pdf", pdf)})
+    assert response.status_code == 200
+    assert any("AI answered some tasks" in note and "AI budget" in note
+               for note in response.json()["limitations"])

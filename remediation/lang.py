@@ -103,22 +103,22 @@ def detect_language(text: str) -> str | None:
     return code if is_valid_language(code) else None
 
 
-def choose_language(rctx: RepairContext, current: str) -> tuple[str, str]:
-    """(tag, how it was chosen), computed once per document."""
+def choose_language(rctx: RepairContext, current: str) -> tuple[str, str, str | None]:
+    """Return the tag, its source and any confidence note, once per document."""
     cached = rctx.shared.get("lang")
     if isinstance(cached, tuple):
         return cached  # type: ignore[return-value]
     corrected = correct_tag(current) if current else None
+    chosen: tuple[str, str, str | None]
     if corrected:
-        chosen = (corrected, f'corrected from "{current}"')
+        chosen = (corrected, f'corrected from "{current}"', None)
     else:
         detected = detect_language(_document_text(rctx))
         if detected:
-            chosen = (detected, "detected from the document text")
+            chosen = (detected, "detected from the document text", None)
         else:
-            chosen = (DEFAULT_LANGUAGE, "assumed; too little text to detect the language")
-            rctx.note("CHK-LANG: the document language could not be detected (too little "
-                      f"text), so {DEFAULT_LANGUAGE} was assumed; please verify it.")
+            chosen = (DEFAULT_LANGUAGE, "assumed because the language could not be detected reliably",
+                      "Language defaulted to en-US (low confidence, please review).")
     rctx.shared["lang"] = chosen
     return chosen
 
@@ -126,9 +126,10 @@ def choose_language(rctx: RepairContext, current: str) -> tuple[str, str]:
 @repairer(CHECK_ID, "missing_document_language", "invalid_document_language")
 def set_document_language(issue: Issue, rctx: RepairContext) -> RepairAction:
     current = str(rctx.pdf.Root.get("/Lang", "")).strip()
-    tag, how = choose_language(rctx, current)
+    tag, how, review_note = choose_language(rctx, current)
     rctx.pdf.Root.Lang = pikepdf.String(tag)
-    return RepairAction(f'Set the document language to "{tag}" ({how})', applied_text=tag)
+    return RepairAction(f'Set the document language to "{tag}" ({how})', applied_text=tag,
+                        review_note=review_note)
 
 
 def _object(pdf: pikepdf.Pdf, ref: str | None) -> pikepdf.Object | None:

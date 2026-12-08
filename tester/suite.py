@@ -460,8 +460,16 @@ def _detection_test(file_name: str, expected: dict[str, str], page: int | None,
         expect_findings(body, expected, page)
         decode_pdf(body["report_pdf"], "report_pdf")
         where = f" on page {page}" if page else ""
-        return (f"Expected {file_name} to produce {', '.join(expected)} findings{where}, "
-                "correctly classified; received that.")
+        message = (f"Expected {file_name} to produce {', '.join(expected)} findings{where}, "
+                   "correctly classified; received that.")
+        if len(expected) == 1:
+            check_id = next(iter(expected))
+            intended = next(f for f in body["findings"] if f["check_id"] == check_id
+                            and (page is None or f["location"].get("page") == page))
+            extras = [f"{f['check_id']} ({f['issue_type']})" for f in body["findings"] if f is not intended]
+            if extras:
+                message += f" Additional findings: {', '.join(sorted(extras))}."
+        return message
     return run
 
 

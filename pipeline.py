@@ -309,6 +309,8 @@ def _finding(fid: str, issue: Issue, status: FindingStatus,
     explanation = issue.description
     if issue.suggestion:
         explanation += f" Suggested fix: {issue.suggestion.strip()}"
+    if action is not None and action.review_note:
+        explanation += f" {action.review_note}"
     return Finding(
         finding_id=fid,
         check_id=issue.check_id,
@@ -525,6 +527,11 @@ def run_pipeline(data: bytes, file_name: str) -> EvaluationResult:
             "tagged (MarkInfo/Marked), and some assistive technology may ignore the new alt "
             "text until the whole document is tagged. See the CHK-STRUCTURE finding.")
     new_issues = [_finding(f"N-{n}", i, _status(i)) for n, i in enumerate(introduced, start=1)]
+
+    limitations.extend(dict.fromkeys(action.review_note for action in actions.values() if action.review_note))
+    ai_limitation = ai.request_limitation()
+    if ai_limitation:
+        limitations.append(ai_limitation)
 
     human_review = [f.finding_id for f in findings + new_issues
                     if f.classification == "human_review"]

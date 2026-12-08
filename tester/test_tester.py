@@ -76,6 +76,23 @@ def test_report_is_409_before_run(target) -> None:
     assert tester.get("/test/report", params={"session_id": sid}).status_code == 409
 
 
+def test_single_issue_fixture_reports_extras_and_requires_its_intended_finding(monkeypatch) -> None:
+    system = TestClient(system_app)
+    context = suite.Context(system, TARGET, "single-issue")
+    response = context.process(suite.fixture("pod/wcag-2.4.2-missing-title.pdf"))
+    body = response.json()
+    original = next(f for f in body["findings"] if f["check_id"] == "CHK-TITLE")
+    extra = {**original, "finding_id": "F-extra", "check_id": "CHK-LANG",
+             "issue_type": "missing_document_language"}
+    body["findings"] = [original, extra]
+    body["human_review_items"] = []
+    monkeypatch.setattr(context, "process", lambda *a, **kw: httpx.Response(200, json=body))
+    assert "Additional findings: CHK-LANG (missing_document_language)." in suite.POD_TESTS["T-30"](context)
+    body["findings"] = [extra]
+    with pytest.raises(suite.Mismatch, match="Expected a CHK-TITLE finding"):
+        suite.POD_TESTS["T-30"](context)
+
+
 def test_unknown_session_is_404() -> None:
     assert tester.post("/test/run", json={"session_id": "nope"}).status_code == 404
     assert tester.get("/test/report", params={"session_id": "nope"}).status_code == 404
