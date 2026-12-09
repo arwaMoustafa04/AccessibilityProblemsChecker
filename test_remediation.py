@@ -101,6 +101,7 @@ def test_missing_language_is_detected_and_fixed():
     repair = next(r for r in result.repairs if r.finding_id == lang.finding_id)
     assert repair.applied_text == "es" and "detected from the document text" in repair.action
     assert repair.validation_result == "passed"
+    assert "low confidence" not in (lang.fix_description or "")
     with output(result) as pdf:
         assert str(pdf.Root.Lang) == "es"
 
@@ -109,6 +110,7 @@ def test_invalid_language_is_corrected_not_detected():
     result = run(text_pdf([(ENGLISH, 11)], title="Library hours", lang="en_US"))
     repair = next(r for r in result.repairs if "language" in r.action)
     assert repair.applied_text == "en-US" and 'corrected from "en_US"' in repair.action
+    assert all("Language defaulted" not in note for note in result.limitations)
     with output(result) as pdf:
         assert str(pdf.Root.Lang) == "en-US"
 
@@ -136,6 +138,9 @@ def test_missing_title_uses_largest_heading_on_page_one():
     title = next(f for f in result.findings if f.issue_type == "missing_document_title")
     assert title.status == "fixed"
     assert (title.suggested_text, title.suggestion_source) == ("Campus Library Hours", "rule")
+    note = "Title guessed from a heading (low confidence, please review)."
+    assert note in (title.fix_description or "")
+    assert result.limitations.count(note) == 1
     with output(result) as pdf:
         assert str(pdf.docinfo["/Title"]) == "Campus Library Hours"
         meta = pdf.open_metadata()
@@ -167,8 +172,16 @@ def test_title_falls_back_to_file_name():
     assert title_from_file_name("annual_report-2026.pdf") == "Annual report 2026"
     assert title_from_file_name(".pdf") == "Document"
     result = run(text_pdf([("1", 11)]), "annual_report.pdf")  # text exists, but no usable heading
+    notes = {
+        "CHK-TITLE": "Title derived from the file name (low confidence, please review).",
+        "CHK-LANG": "Language defaulted to en-US (low confidence, please review).",
+    }
+    for check, note in notes.items():
+        assert result.limitations.count(note) == 1
+        assert any(f.check_id == check and note in (f.fix_description or "") for f in result.findings)
     with output(result) as pdf:
         assert str(pdf.docinfo["/Title"]) == "Annual report"
+        assert str(pdf.Root.Lang) == "en-US"
 
 
 def test_ai_title_is_used_labeled_and_noted(fake_llm):
@@ -179,6 +192,7 @@ def test_ai_title_is_used_labeled_and_noted(fake_llm):
     repair = next(r for r in result.repairs if r.finding_id == title.finding_id)
     assert repair.method == "llm" and "AI-generated, please verify" in repair.action
     assert title.status == "fixed"
+    assert "low confidence" not in (title.fix_description or "")
     assert any("sent to an external language model provider" in n for n in result.limitations)
 
 

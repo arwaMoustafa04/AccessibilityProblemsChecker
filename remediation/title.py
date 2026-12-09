@@ -32,6 +32,7 @@ class ChosenTitle:
     text: str
     source: str  # how it was chosen, in plain words (goes into the repair action)
     method: Literal["rule", "llm"]
+    review_note: str | None = None
 
 
 def _info_title(pdf: pikepdf.Pdf) -> str:
@@ -117,9 +118,11 @@ def choose_title(rctx: RepairContext) -> ChosenTitle:
                       "title was used instead (largest heading on page 1, else the file name).")
         heading = _heading_on_page_one(rctx)
         if heading:
-            chosen = ChosenTitle(heading, "largest heading on page 1", "rule")
+            chosen = ChosenTitle(heading, "largest heading on page 1", "rule",
+                                 "Title guessed from a heading (low confidence, please review).")
         else:
-            chosen = ChosenTitle(title_from_file_name(rctx.file_name), "file name", "rule")
+            chosen = ChosenTitle(title_from_file_name(rctx.file_name), "file name", "rule",
+                                 "Title derived from the file name (low confidence, please review).")
     rctx.shared["title"] = chosen
     return chosen
 
@@ -150,7 +153,7 @@ def set_title(issue: Issue, rctx: RepairContext) -> RepairAction:
     else:
         action = f'Set the document title to "{chosen.text}" ({chosen.source})'
     return RepairAction(action + _ai_label(chosen), applied_text=chosen.text,
-                        method=chosen.method)
+                        method=chosen.method, review_note=chosen.review_note)
 
 
 @repairer(CHECK_ID, "title_missing_from_xmp")
@@ -159,7 +162,8 @@ def copy_title_to_xmp(issue: Issue, rctx: RepairContext) -> RepairAction:
         chosen = choose_title(rctx)
         _write_title(rctx.pdf, chosen.text)
         return RepairAction(f'Set the XMP title (dc:title) to "{chosen.text}" ({chosen.source})'
-                            + _ai_label(chosen), applied_text=chosen.text, method=chosen.method)
+                            + _ai_label(chosen), applied_text=chosen.text, method=chosen.method,
+                            review_note=chosen.review_note)
     title = _original_title(rctx)
     _write_title(rctx.pdf, title, info=False)
     return RepairAction(f'Copied the document title "{title}" into the XMP metadata (dc:title)',

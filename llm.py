@@ -50,6 +50,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 log = logging.getLogger("pdf_accessibility.llm")
 
@@ -121,11 +122,15 @@ def request_budget(seconds: float | None = None, calls: int | None = None) -> It
 
 @dataclass
 class RequestActivity:
-    """What the model did for one upload (for the request log). Per request, not per
+    """What the model did for one upload (for its result and log). Per request, not per
     process, so uploads running at the same time never mix their counts."""
     answered: int = 0  # a model (or the cache, or mock mode) gave an answer
     failed: int = 0    # models were called, but none gave a usable answer
     skipped: int = 0   # not called: limits, request budget or rate-limit cooldown
+    reasons: set[SkipReason] = field(default_factory=set)
+
+
+SkipReason = Literal["budget", "rate_limit", "unavailable"]
 
 
 _activity: contextvars.ContextVar[RequestActivity | None] = contextvars.ContextVar(
@@ -147,6 +152,33 @@ def _note(outcome: str) -> None:
     activity = _activity.get()
     if activity is not None:
         setattr(activity, outcome, getattr(activity, outcome) + 1)
+
+
+def _note_reason(reason: SkipReason) -> None:
+    activity = _activity.get()
+    if activity is not None:
+        activity.reasons.add(reason)
+
+
+def request_limitation() -> str | None:
+    """User-facing explanation of the AI outcomes recorded for this upload."""
+    activity = _activity.get()
+    if activity is None or not activity.reasons:
+        return None
+    messages = {
+        "budget": "AI calls were skipped after the upload's AI budget was reached.",
+        "rate_limit": "AI was rate-limited by the service or model provider.",
+        "unavailable": "An AI response was unavailable or unusable.",
+    }
+    notes = [message for reason, message in messages.items() if reason in activity.reasons]
+    if activity.failed or activity.skipped:
+        if activity.answered:
+            notes.append("AI answered some tasks. Rule-based results are shown where available for the rest.")
+        else:
+            notes.append("Rule-based results are shown where available.")
+    elif activity.answered:
+        notes.append("AI answers were obtained after retrying or using another model.")
+    return " ".join(notes)
 
 
 @dataclass
@@ -261,18 +293,19 @@ class _CallFailed(Exception):
 # setting) is skipped until this time, instead of spending the PDF's call budget on it.
 COOLDOWN_429_SECONDS = 60.0
 COOLDOWN_404_SECONDS = 600.0
-_cooldown: dict[str, float] = {}
+_cooldown: dict[str, tuple[float, SkipReason]] = {}
 _cooldown_lock = threading.Lock()
 
 
-def _cooling(model: str) -> bool:
+def _cooling_reason(model: str) -> SkipReason | None:
     with _cooldown_lock:
-        return _cooldown.get(model, 0.0) > time.monotonic()
+        cooldown = _cooldown.get(model)
+        return cooldown[1] if cooldown and cooldown[0] > time.monotonic() else None
 
 
-def _cool_down(model: str, seconds: float) -> None:
+def _cool_down(model: str, seconds: float, reason: SkipReason) -> None:
     with _cooldown_lock:
-        _cooldown[model] = time.monotonic() + seconds
+        _cooldown[model] = (time.monotonic() + seconds, reason)
 
 
 def _error_detail(err: urllib.error.HTTPError) -> str:
@@ -351,7 +384,9 @@ def _ask(task: str, model: str, messages: list[dict], cache_parts: list[str | by
     models = [model] + [m.strip() for m in _env("LLM_FALLBACK_MODELS", DEFAULT_FALLBACKS)
                         .split(",") if m.strip() and m.strip() != model]
     for current in models:
-        if _cooling(current):
+        cooldown_reason = _cooling_reason(current)
+        if cooldown_reason is not None:
+            _note_reason(cooldown_reason)
             log.info("llm skipped model=%s task=%s reason=recently rate-limited or unavailable",
                      current, task)
             continue
@@ -362,6 +397,7 @@ def _ask(task: str, model: str, messages: list[dict], cache_parts: list[str | by
                 if remaining < 2 or budget.calls_left <= 0:
                     stats.skipped += 1
                     log.info("llm skipped task=%s reason=request budget used", task)
+                    _note_reason("budget")
                     _note("failed" if called else "skipped")
                     return None
                 timeout = min(timeout, remaining)
@@ -369,6 +405,7 @@ def _ask(task: str, model: str, messages: list[dict], cache_parts: list[str | by
             if why_not:
                 stats.skipped += 1
                 log.warning("llm skipped task=%s reason=%s", task, why_not)
+                _note_reason("rate_limit")
                 _note("failed" if called else "skipped")
                 return None
             if budget is not None:
@@ -383,10 +420,12 @@ def _ask(task: str, model: str, messages: list[dict], cache_parts: list[str | by
                 log.warning("llm call failed task=%s model=%s attempt=%d reason=%s",
                             task, current, attempt + 1, err)
                 if err.status == 429:  # retrying at once rarely helps: rest this model
-                    _cool_down(current, min(err.retry_after or COOLDOWN_429_SECONDS, 600.0))
+                    _note_reason("rate_limit")
+                    _cool_down(current, min(err.retry_after or COOLDOWN_429_SECONDS, 600.0), "rate_limit")
                     break
+                _note_reason("unavailable")
                 if err.status == 404:  # no allowed provider (e.g. LLM_DATA_COLLECTION=deny)
-                    _cool_down(current, COOLDOWN_404_SECONDS)
+                    _cool_down(current, COOLDOWN_404_SECONDS, "unavailable")
                     break
                 if err.retry and attempt == 0:
                     time.sleep(1.0)

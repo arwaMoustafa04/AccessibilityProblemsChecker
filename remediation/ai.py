@@ -154,3 +154,14 @@ def sends_data() -> bool:
 def available() -> bool:
     """True when the LLM client is enabled and configured (API key, or mock mode)."""
     return _client() is not None
+
+
+def request_limitation() -> str | None:
+    """Report this upload's AI limits before the pipeline builds its artifacts."""
+    if not llm_enabled():
+        return "AI was skipped because it is disabled."
+    client = _client()
+    if client is None:
+        return "AI was skipped because no model provider is configured."
+    limitation = getattr(client, "request_limitation", None)
+    return limitation() if callable(limitation) else None

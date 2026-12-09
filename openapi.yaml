@@ -46,6 +46,10 @@ info:
       - Finding adds suggested_text and suggestion_source (both optional, nullable).
       - Repair adds method ("rule" or "llm", optional, default "rule") and
         applied_text (optional, nullable).
+
+    Clarifications dated 2026-12-08: CHK-TITLE follows WCAG technique PDF18.
+    A descriptive Info /Title with ViewerPreferences/DisplayDocTitle set to true
+    is sufficient for CHK-TITLE. XMP dc:title is optional for this check.
 servers:
   - url: '{baseUrl}'
     description: Base URL supplied by the team under test (never hard-coded)
@@ -62,6 +66,9 @@ x-pod-testing:
     Pod rules for the course's cross-team testing interface. Each team's tester
     calls a target system's /test/setup, then the project API below, then the
     target's /test/report, and returns one suite report.
+    For a single-issue test PDF, the intended finding must appear and meet the
+    finding's expected assertions. Report any additional findings in the test
+    result. Their presence alone does not cause the test to fail.
   setup_data: >
     Testers send {"session_id": "<uuid>", "setup": {}}. No starting data is needed.
   session_identification: >
@@ -103,10 +110,69 @@ x-pod-testing:
       - {id: COMP-REVALIDATION, name: Post-repair validation, exercised_by: "a /process test checking repairs[].validation_result"}
       - {id: COMP-REPORT, name: Accessibility report output, exercised_by: "a /process test checking report_pdf and compliance_statement"}
   system_coverage:
-    description: >
+    description: |
       System coverage counts how many of the pod's acceptance criteria (Phase 2
       report, Section 4.1) the suite exercised. A criterion is exercised when at
       least one test performs the check that criterion describes.
+
+      AC-01 (REQ-01): Submit a valid supported PDF. Pass: the file is accepted and
+      evaluation begins. Fail: the valid PDF is rejected or evaluation does not start.
+      Method: automated.
+
+      AC-02 (REQ-02, REQ-16): Submit a non-PDF, corrupted PDF, unreadable PDF, and
+      encrypted/password-protected PDF. Pass: each is rejected with a clear error and
+      no unhandled crash occurs. Fail: invalid input is processed, no useful error is
+      returned, or the system crashes. Method: automated.
+
+      AC-03 (REQ-03, REQ-04): The shared test dataset shall include PDFs containing
+      predetermined examples applicable to the eight common checks: CHK-NONTEXT,
+      CHK-STRUCTURE, CHK-SENSORY, CHK-COLOR, CHK-TITLE, CHK-LINK, CHK-HEADINGS, and
+      CHK-LANG. Pass: the system performs all eight required checks and returns the
+      expected findings for the applicable test cases, including the check ID,
+      location when identifiable, result, and WCAG criterion. Fail: a required check
+      is skipped or an expected finding or required field is missing. Method:
+      automated comparison where the expected result is machine-checkable, with
+      human inspection for judgment-dependent findings.
+
+      AC-04 (REQ-05, REQ-06): Use PDFs containing both auto-fixable and human-review
+      issues. Pass: every finding is classified in the JSON as either auto_fixable or
+      human_review, and human-review issues are not automatically changed. Fail:
+      classification is missing/incorrect or a human-review issue is automatically
+      modified. Method: automated JSON comparison + human inspection.
+
+      AC-05 (REQ-07, REQ-17): Use a PDF with a known auto-fixable issue and record the
+      checksum of the original. Pass: repair occurs on a separate copy and the original
+      checksum remains unchanged. Fail: the original changes or the supported repair
+      is not attempted. Method: automated.
+
+      AC-06 (REQ-08, REQ-09): Repair a PDF and run validation. Pass: the applicable
+      checks are rerun and the JSON records each repair's validation result, including
+      any remaining or newly introduced issues. Fail: re-validation is not performed
+      or required results are missing. Method: automated.
+
+      AC-07 (REQ-10): Use a PDF with a predetermined human-review issue. Pass: the
+      issue remains unresolved, is classified as human_review, and includes enough
+      information to locate and understand it. Fail: it disappears or is marked
+      resolved automatically. Method: JSON check + human inspection.
+
+      AC-08 (REQ-11, REQ-12, REQ-13): Process one PDF requiring repair and one requiring
+      no repair. Pass: the required PDF outputs are produced, the Accessibility Report
+      contains the required information, the JSON contains the structured findings/results,
+      and all results refer to the correct PDF version. Fail: required outputs, fields,
+      or version information are missing or inconsistent. Method: automated JSON/output
+      check + inspection.
+
+      AC-09 (REQ-14): Process a PDF that passes all automated project checks. Pass:
+      neither the report nor JSON claims that the PDF, user, or organization is fully
+      “ADA compliant.” Fail: automated results are presented as legal compliance
+      certification. Method: automated text check + human inspection.
+
+      AC-10 (REQ-15, REQ-16): Test valid PDFs below 20 MB, exactly 20 MB, and above
+      20 MB, together with the full common evaluation dataset. Pass: files at or below
+      20 MB are accepted if otherwise valid, files above 20 MB receive an explicit error,
+      expected JSON results are returned for processed files, and there are 0 unhandled
+      crashes. Fail: incorrect boundary behavior, missing results, or any unhandled crash.
+      Method: automated.
     acceptance_criteria: [AC-01, AC-02, AC-03, AC-04, AC-05, AC-06, AC-07, AC-08, AC-09, AC-10]
 
 paths:
