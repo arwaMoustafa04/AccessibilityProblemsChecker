@@ -126,7 +126,8 @@ def evaluate(data: bytes, file_name: str, pdf: pikepdf.Pdf) -> tuple[CheckRun, C
 
 
 def _status(issue: Issue) -> FindingStatus:
-    if CHECKS_BY_ID[issue.check_id].classification == "human_review":
+    if (CHECKS_BY_ID[issue.check_id].classification == "human_review"
+            or issue.issue_type == "text_language_not_determinable"):
         return "needs_human_review"
     return "detected"  # auto-fixable, not repaired (repair is Phase 5)
 
@@ -534,7 +535,7 @@ def run_pipeline(data: bytes, file_name: str) -> EvaluationResult:
         limitations.append(ai_limitation)
 
     human_review = [f.finding_id for f in findings + new_issues
-                    if f.classification == "human_review"]
+                    if f.status == "needs_human_review"]
     stem = PurePath(file_name).stem
     result = {
         "evaluation_id": str(uuid.uuid4()),

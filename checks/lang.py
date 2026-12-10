@@ -57,11 +57,31 @@ def check(ctx: CheckContext) -> list[Issue]:
     # veraPDF: text whose language cannot be determined. Only adds something when the
     # document language is set (otherwise it is the same problem as the one above).
     if lang and is_valid_language(lang):
+        # Import at call time: the repair module also uses is_valid_language.
+        # Detection is offline and confidence-gated; never assume en-US here.
+        from remediation.lang import MAX_TEXT_CHARS, detect_language
         for rule in ctx.verapdf.matching("7.2", "natural language", "Lang"):
+            pages = [p - 1 for p in rule.pages if 1 <= p <= len(ctx.doc)]
+            if not rule.pages:
+                pages = list(range(len(ctx.doc)))
+            chunks, size = [], 0
+            for page in pages:
+                text = ctx.doc[page].get_text("text")[:MAX_TEXT_CHARS - size]
+                chunks.append(text)
+                size += len(text)
+                if size >= MAX_TEXT_CHARS:
+                    break
+            detected = detect_language(" ".join(chunks)[:MAX_TEXT_CHARS])
+            proposed = (f"Detected language: {detected}. Verify the affected passage before "
+                        f"setting its /Lang to {detected}." if detected else
+                        "Language could not be detected reliably. Review the affected "
+                        "passage and set its /Lang manually.")
             issues.append(Issue(
                 CHECK_ID, "text_language_not_determinable", rule.description,
+                evaluation_result="needs_review",
                 page=rule.pages[0] if rule.pages else None,
                 object_ref=f"PDF/UA-1 {rule.rule_id}",
                 suggestion=f"Set /Lang on the affected text (veraPDF PDF/UA-1 rule {rule.rule_id}).",
-                sources=["veraPDF"]))
+                suggested_text=proposed, suggestion_source="rule",
+                sources=["veraPDF", "PyMuPDF", "langdetect"]))
     return issues
