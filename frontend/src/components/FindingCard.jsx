@@ -1,6 +1,8 @@
 import { CHECKS_BY_ID } from '../data/checks.js'
 import {
-  CLASSIFICATION_LABELS, EVALUATION_LABELS, STATUS_LABELS, issueLabel, label, splitSuggestion,
+  CLASSIFICATION_LABELS, EVALUATION_LABELS, STATUS_LABELS, issueLabel, label, repairActionText,
+  splitReviewNote,
+  splitSuggestion,
 } from '../format.js'
 
 // Clicking anywhere on the card (or its "Show in PDF" button) selects it for the viewer.
@@ -11,7 +13,9 @@ export default function FindingCard({ finding, repair, scanned = false, selected
   const location = page != null && !description.toLowerCase().startsWith('page')
     ? `Page ${page} — ${description}`
     : description
-  const { details, suggestion } = splitSuggestion(finding.fix_description)
+  // Phase 6: an uncertain repair (e.g. a title guessed from a heading) carries a review note.
+  const { text: cleanDescription, reviewNote } = splitReviewNote(finding.fix_description)
+  const { details, suggestion } = splitSuggestion(cleanDescription)
   // Phase 5: rule-based guidance (CHK-NONTEXT, CHK-STRUCTURE) is repeated in suggested_text;
   // only show it separately when it adds something the Suggested fix does not say.
   const suggestedText = finding.suggested_text
@@ -52,6 +56,7 @@ export default function FindingCard({ finding, repair, scanned = false, selected
             <span aria-hidden="true">{humanReview ? '⚠' : '✓'}</span>{' '}
             {label(CLASSIFICATION_LABELS, finding.classification)}
           </span>
+          {reviewNote && <PleaseReview />}
           {scanned && <span className="pill pill-scanned" title="This page has no text layer">Scanned page</span>}
           {/* No handler of its own: the click reaches the card's onClick. */}
           <button type="button" className="link-button" data-show-finding={finding.finding_id}
@@ -109,11 +114,12 @@ export default function FindingCard({ finding, repair, scanned = false, selected
           <div className="full">
             <dt>Automatic repair</dt>
             <dd>
-              {repair.action}{' '}
+              {repairActionText(repair)}{' '}
               <span className={`validation validation-${repair.validation_result}`}>
                 Re-check {repair.validation_result}
               </span>
               {repair.method === 'llm' && <AiBadge />}
+              {reviewNote && <><PleaseReview /><span className="repair-note"> {reviewNote}</span></>}
               {humanReview && (
                 <span className="muted repair-note"> A person still needs to verify this.</span>
               )}
@@ -123,6 +129,11 @@ export default function FindingCard({ finding, repair, scanned = false, selected
       </dl>
     </article>
   )
+}
+
+// Phase 6: a repair the system is not sure about (low confidence). Text, not just colour.
+export function PleaseReview() {
+  return <span className="review-badge"><span aria-hidden="true">⚠</span> Please review</span>
 }
 
 export function AiBadge() {
