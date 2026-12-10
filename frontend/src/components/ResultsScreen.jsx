@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { downloadPdf, downloadResultsZip } from '../api.js'
 import { CHECKS } from '../data/checks.js'
-import { formatBytes, scannedPages } from '../format.js'
+import { aiStatus, formatBytes, scannedPages } from '../format.js'
 import { openPdf } from '../pdf.js'
 import FindingCard from './FindingCard.jsx'
 import PdfViewer from './PdfViewer.jsx'
@@ -45,11 +45,13 @@ export default function ResultsScreen({ result, file, onRestart }) {
   const findingCounts = {}
   for (const f of findings) findingCounts[f.check_id] = (findingCounts[f.check_id] ?? 0) + 1
   const autoFixable = findings.filter((f) => f.classification === 'auto_fixable').length
-  const humanReview = findings.filter((f) => f.classification === 'human_review').length
+  // The API's count: also includes auto-fixable findings left for review (Phase 6).
+  const humanReview = summary.human_review_count
   const repairs = result.repairs ?? []
   const repairByFinding = Object.fromEntries(repairs.map((r) => [r.finding_id, r]))
   const scanned = scannedPages(limitations)
   const scannedSet = new Set(scanned)
+  const ai = aiStatus(limitations)
 
   return (
     <div className="results">
@@ -79,6 +81,21 @@ export default function ResultsScreen({ result, file, onRestart }) {
               supported, so text-based checks (sensory, color, links, untagged headings) did not run there.
               Image and structure checks still ran. Run OCR on the PDF and analyze it again for a full check.
             </p>
+          </div>
+        )}
+
+        {ai && (
+          <div className="alert alert-warning" role="note">
+            <p className="alert-title">
+              {{ off: 'AI suggestions were not used', unavailable: 'AI suggestions were unavailable',
+                partial: 'AI suggestions were only partly available' }[ai.state]}
+            </p>
+            <p>
+              {ai.state === 'partial'
+                ? 'Some results use AI; the rest are rule-based.'
+                : 'All repairs and suggestions below are rule-based.'}
+            </p>
+            <ul className="bullets">{ai.notes.map((n) => <li key={n}>{n}</li>)}</ul>
           </div>
         )}
 

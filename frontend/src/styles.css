@@ -230,6 +230,7 @@ body.viewer-open .page { max-width: calc(880px + var(--viewer-width) + 1rem); pa
 .validation { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 0.1rem 0.5rem; border-radius: 999px; white-space: nowrap; }
 .validation-passed { background: var(--fixable-bg); color: var(--fixable); }
 .validation-failed { background: var(--error-bg); color: var(--error); }
+.review-badge { display: inline-block; margin-left: 0.4rem; font-size: 0.75rem; font-weight: 600; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--review-bg); color: var(--review); border: 1px solid var(--review); white-space: nowrap; }
 .ai-badge { display: inline-block; margin-left: 0.4rem; font-size: 0.75rem; font-weight: 600; padding: 0.1rem 0.5rem; border-radius: 999px; background: var(--review-bg); color: var(--review); white-space: nowrap; }
 .repair-note { font-size: 0.875rem; }
 

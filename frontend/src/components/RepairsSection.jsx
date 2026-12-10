@@ -1,5 +1,5 @@
-import { STATUS_LABELS, issueLabel, label } from '../format.js'
-import { AiBadge } from './FindingCard.jsx'
+import { STATUS_LABELS, issueLabel, label, repairActionText, splitReviewNote } from '../format.js'
+import { AiBadge, PleaseReview } from './FindingCard.jsx'
 
 // Before/after summary of the automatic repairs (Phase 5). Every repair was re-checked
 // by running all checks again on the repaired PDF; the API reports the result.
@@ -12,6 +12,8 @@ export default function RepairsSection({ result }) {
   const count = (status) => findings.filter((f) => f.status === status).length
   const findingById = Object.fromEntries(findings.map((f) => [f.finding_id, f]))
   const aiRepairs = repairs.filter((r) => r.method === 'llm').length
+  const reviewNoteFor = (r) => splitReviewNote(findingById[r.finding_id]?.fix_description).reviewNote
+  const uncertain = repairs.filter(reviewNoteFor).length
 
   return (
     <section className="card" aria-labelledby="repairs-title">
@@ -34,19 +36,28 @@ export default function RepairsSection({ result }) {
             {repairs.length} repair{repairs.length === 1 ? '' : 's'} applied to a copy of your PDF
             {aiRepairs > 0 && `, ${aiRepairs} using AI-generated text`}. Download the repaired PDF below.
           </p>
+          {uncertain > 0 && (
+            <p className="repair-legend">
+              <PleaseReview /> {uncertain === 1 ? 'One repair was' : `${uncertain} repairs were`} made with
+              low confidence. Check {uncertain === 1 ? 'it' : 'them'} in the repaired PDF.
+            </p>
+          )}
           <ol className="repair-list">
             {repairs.map((r) => {
               const f = findingById[r.finding_id]
+              const note = reviewNoteFor(r)
               return (
                 <li key={r.repair_id}>
                   <span className={`validation validation-${r.validation_result}`}>
                     Re-check {r.validation_result}
                   </span>{' '}
-                  <span>{r.action}</span>
+                  <span>{repairActionText(r)}</span>
                   {r.method === 'llm' && <AiBadge />}
+                  {note && <PleaseReview />}
                   {f && (
                     <span className="muted"> — {f.check_id}, {label(STATUS_LABELS, f.status)}</span>
                   )}
+                  {note && <span className="repair-note"> {note}</span>}
                 </li>
               )
             })}

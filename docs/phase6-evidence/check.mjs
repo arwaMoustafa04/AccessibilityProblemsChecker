@@ -80,6 +80,16 @@ log('RESULTS SCREEN -> focus:', await focused(), '| title:', await page.title())
 await shot('4-results')
 await axe('results screen')
 
+// 4b. Task 3: AI status notice and "Please review" on uncertain repairs
+const aiAlert = page.locator('.alert-warning', { hasText: /AI suggestions/ })
+log('AI NOTICE:', (await aiAlert.count()) ? (await aiAlert.innerText()).replace(/\s+/g, ' ') : 'none shown')
+const repairs = page.locator('.repair-list li')
+for (let i = 0; i < await repairs.count(); i++) {
+  log('  REPAIR:', (await repairs.nth(i).innerText()).replace(/\s+/g, ' '))
+}
+log('PLEASE REVIEW labels on page:', await page.locator('.review-badge').count(),
+  '| "AI-generated, please verify" labels:', await page.locator('.ai-badge').count())
+
 // 5. Needs Human Review section
 const review = page.locator('section[aria-labelledby="review-title"]')
 log('HUMAN REVIEW SECTION:', (await review.count()) ? (await review.innerText()).split('\n').slice(0, 12).join(' / ') : 'MISSING')

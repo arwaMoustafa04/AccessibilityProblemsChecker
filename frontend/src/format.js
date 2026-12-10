@@ -51,3 +51,36 @@ export const issueLabel = (issueType) => {
   const words = issueType.replace(/_/g, ' ')
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
+
+// Phase 6: the API reports AI problems as sentences in `limitations` (remediation/ai.py
+// request_limitation and llm.py), not as a field. Returns null when AI ran without trouble.
+//   state: 'off' (disabled on the server), 'unavailable' (no AI answer at all),
+//          'partial' (AI answered some tasks; rule-based results for the rest)
+// `notes` also collects per-check sentences such as "CHK-TITLE: the AI title suggestion
+// was not available ...", so the user sees which results fell back to rules.
+export const aiStatus = (limitations) => {
+  const all = limitations ?? []
+  const request = all.find((l) => /^(AI was skipped|AI calls were skipped|AI was rate-limited|An AI response was unavailable|AI answered some tasks|AI answers were obtained)/.test(l))
+  if (!request || /^AI answers were obtained/.test(request)) return null
+  const perCheck = all.filter((l) => /^CHK-[A-Z/-]+: .*\bAI\b.*\b(unavailable|not available|unusable)\b/.test(l))
+  const state = /disabled/.test(request) ? 'off'
+    : /AI answered some tasks/.test(request) ? 'partial'
+    : 'unavailable'
+  return { state, notes: [request, ...perCheck] }
+}
+
+// Phase 6: an uncertain repair adds a sentence ending in "(low confidence, please review)."
+// to the finding's fix_description (pipeline.py, RepairAction.review_note). Splits it off.
+const REVIEW_NOTE = /\s*([^.]*\(low confidence, please review\)\.)/
+export const splitReviewNote = (text) => {
+  const m = REVIEW_NOTE.exec(text ?? '')
+  if (!m) return { text, reviewNote: null }
+  return { text: (text.slice(0, m.index) + text.slice(m.index + m[0].length)).trim(), reviewNote: m[1].trim() }
+}
+
+// An AI repair's action already ends with "; AI-generated, please verify" (CHK-TITLE) or
+// " (AI-generated, please verify)" (CHK-NONTEXT alt text), and the UI shows its own
+// AiBadge next to it, so drop the words to avoid saying it twice. The report PDF keeps them.
+export const repairActionText = (repair) => repair.method === 'llm'
+  ? repair.action.replace(/(;\s*|\s*\()AI-generated, please verify\)?\.?$/, '')
+  : repair.action
