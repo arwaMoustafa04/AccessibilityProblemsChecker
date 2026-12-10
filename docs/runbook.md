@@ -38,11 +38,17 @@ If an invariant is broken, that is an incident even if every request returns 200
   `service starting version=...` at each start.
 - **Daily correctness:** the GitHub Actions workflow **Live check**
   (`.github/workflows/live-check.yml`). It runs our tester against the deployed system
-  every day at 09:17 UTC, and on demand with **Run workflow**.
-- **Uptime (every 15 minutes):** the GitHub Actions workflow **Uptime check**
+  once a day (scheduled for 09:17 UTC), and on demand with **Run workflow**.
+- **Uptime (scheduled every 15 minutes):** the GitHub Actions workflow **Uptime check**
   (`.github/workflows/uptime-check.yml`) checks that the system, the tester and the web UI
-  answer; a failed run means something is down. GitHub can start scheduled runs a few
-  minutes late.
+  answer; a failed run means something is down.
+- **What GitHub actually runs:** scheduled runs are best-effort and can be delayed or
+  dropped. Observed Dec 7–9, 2026: the Uptime check ran about every 12 hours (Dec 8
+  06:54 and 19:19, Dec 9 04:14 and 17:59 UTC), and the Live check about once a day but
+  hours off 09:17 (e.g. 21:21, 00:03 UTC). So in practice an outage is detected within
+  about 12 hours, and a wrong result within about a day. Detection within 15 minutes would
+  need a monitor that runs on its own schedule (not GitHub Actions); that is proposed, not
+  done. Use **Run workflow** for an immediate check.
 
 ## A failed request or an incorrect result?
 
