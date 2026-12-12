@@ -13,7 +13,7 @@ level and classification (auto_fixable / human_review) come from `catalog.py`.
 | (shared) | `marked_content.py` | text, font and size of each tagged element (MCIDs in page content) |
 | CHK-COLOR (1.4.1) | `color.py` | English color/meaning cues and multicolor vector graphics |
 | CHK-LINK (2.4.4) | `link.py` | pikepdf annotations/tagged alternatives, PyMuPDF labels, veraPDF PDF/UA-1 7.18.5 |
-| CHK-NONTEXT (1.1.1) | `nontext.py` → `pdf_checks.py` | pikepdf (Figure /Alt, images in page content, Form XObjects, inline images), veraPDF 7.3 |
+| CHK-NONTEXT (1.1.1) | `nontext.py` → `pdf_checks.py`, `vector_graphics.py` | pikepdf (Figure /Alt, images in page content, Form XObjects, inline images; charts drawn with shapes that are untagged or marked as artifacts; alt text whose numbers differ from the figure's labels), veraPDF 7.3 |
 | CHK-STRUCTURE (1.3.1) | `structure.py` → `pdf_checks.py` | pikepdf (structure tree, MarkInfo, relationships, table headers), tag text/font/size (`marked_content.py`) for paragraphs styled as headings, veraPDF 7.1 tagging and 7.5 tables |
 
 Person 2 behavior, reproducible PDFs and test expectations are documented in

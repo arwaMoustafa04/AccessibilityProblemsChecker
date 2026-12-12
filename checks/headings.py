@@ -146,6 +146,13 @@ VAGUE_HEADINGS = {
     "placeholder", "tbd", "todo", "to do", "lorem ipsum", "click here",
 }
 _NUMBERED_PLACEHOLDER = re.compile(r"^(?:section|part|chapter|heading|item|topic)\s*\d+[a-z]?$")
+# A heading made only of these words is vague too ("General information", "Other details"),
+# while one with a single real word is not ("General admission", "Other services").
+GENERIC_HEADING_WORDS = {
+    "general", "other", "others", "additional", "further", "more", "misc", "miscellaneous",
+    "various", "extra", "extras", "info", "information", "detail", "details", "notes",
+    "stuff", "things", "and",
+}
 MAX_VAGUE_ISSUES = 20
 
 
@@ -163,7 +170,8 @@ def _vague_heading_issues(ctx: CheckContext) -> list[Issue]:
         text = element_text(ctx, elem)
         name = _normalized_heading(text.text) if text else ""
         if text is None or not name or not (name in VAGUE_HEADINGS
-                                            or _NUMBERED_PLACEHOLDER.match(name)):
+                                            or _NUMBERED_PLACEHOLDER.match(name)
+                                            or set(name.split()) <= GENERIC_HEADING_WORDS):
             continue
         following = next((element_text(ctx, e) for e in elems[index + 1:] if e.tag == "/P"),
                          None)
