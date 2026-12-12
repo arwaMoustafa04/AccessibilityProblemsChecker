@@ -129,10 +129,11 @@ upload (see [`checks/README.md`](checks/README.md)); the image and structure che
   each tag's text, font and size).
 - **CHK-HEADINGS (1.3.1, 2.4.6):** besides heading levels, empty headings and form
   labels, a heading whose whole text says nothing about its section ("Miscellaneous",
-  "Other", "More information", "Section 3", "Untitled") is `heading_not_descriptive`
+  "Other", "More information", "Section 3", "Untitled", or only generic words such as
+  "General information" or "Other details") is `heading_not_descriptive`
   (`needs_review`); the suggestion quotes the section's first sentence as a hint.
-  Headings that only start with such a word ("Other services", "Section 3: Fees") are
-  not flagged.
+  Headings with a real topic word ("Other services", "Section 3: Fees",
+  "Additional resources") are not flagged.
 - **CHK-TITLE (2.4.2):** a missing, placeholder or file-name title, or `DisplayDocTitle`
   not set. A title in the Info dictionary without an XMP `dc:title` copy is **not**
   reported: WCAG technique PDF18 needs only the Info title plus `DisplayDocTitle`
@@ -300,8 +301,11 @@ coverage 1435/1837. Rerun against the deployed system once Phase 5 is deployed.
 
 - **Partial detection:** image and structure checks use PDF tags and drawn content.
   They cannot establish image purpose, alternative-text accuracy, reading order,
-  complete tagging or table semantics. Untagged tables and vector graphics are not
-  inferred; presence of `/Alt` or `/TH` alone does not prove accessibility. `/ActualText`
+  complete tagging or table semantics. Untagged tables are not inferred. In a tagged
+  PDF, a chart drawn with filled shapes and text labels is flagged for review when it is
+  untagged or marked as an artifact, and a Figure whose alt text gives numbers its own
+  labels do not show is flagged (`checks/vector_graphics.py`); other vector graphics are
+  not inferred. Presence of `/Alt` or `/TH` alone does not prove accessibility. `/ActualText`
   is not treated as a Figure `/Alt` replacement. Malformed/cyclic data produces review
   findings for incomplete inspection. Tree depth over 128, more than 100,000 structure
   nodes, or Form nesting over 64 also produces an incomplete-inspection finding.

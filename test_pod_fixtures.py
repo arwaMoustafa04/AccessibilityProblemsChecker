@@ -13,6 +13,7 @@ import pytest
 from checks import CheckContext
 from checks import color as color_check
 from checks import headings as headings_check
+from checks import nontext as nontext_check
 from checks import sensory as sensory_check
 from checks import structure as structure_check
 from checks.marked_content import element_text
@@ -126,7 +127,8 @@ def test_body_style_is_never_a_heading() -> None:
 # --- heading_not_descriptive ---------------------------------------------------------
 
 @pytest.mark.parametrize("heading", ["Miscellaneous", "Other", "More information",
-                                     "Section 3", "Untitled", "TBD:"])
+                                     "Section 3", "Untitled", "TBD:", "General information",
+                                     "Other details"])
 def test_vague_heading_flagged(heading) -> None:
     data = tagged_pdf([("/H2", heading, "F2", 18), BODY])
     found = [i for i in _findings(headings_check.check, data)
@@ -136,8 +138,34 @@ def test_vague_heading_flagged(heading) -> None:
 
 
 @pytest.mark.parametrize("heading", ["Other services", "Section 3: Fees", "More ways to pay",
-                                     "General admission", "Lost badges"])
+                                     "General admission", "Lost badges",
+                                     "Additional resources"])
 def test_descriptive_heading_not_flagged(heading) -> None:
     data = tagged_pdf([("/H2", heading, "F2", 18), BODY])
     assert "heading_not_descriptive" not in {
         i.issue_type for i in _findings(headings_check.check, data)}
+
+
+# --- Team 3's Phase 6 cross-test files (tester/fixtures/pod/mix-*.pdf) ----------------
+
+@pytest.mark.parametrize("name, fn, issue_type, page", [
+    ("mix-09-weather-stations.pdf", nontext_check.check, "untagged_vector_graphic", 1),
+    ("mix-10-museum-admissions.pdf", headings_check.check, "heading_not_descriptive", 1),
+    ("mix-11-bicycle-inspection.pdf", nontext_check.check, "figure_alt_mismatch", 1),
+    ("mix-13-parcel-routing.pdf", nontext_check.check, "vector_graphic_marked_artifact", 1),
+    ("mix-15-hydration-stations.pdf", headings_check.check, "heading_not_descriptive", 1),
+], ids=["mix09-chart-untagged", "mix10-general-info", "mix11-alt-mismatch",
+        "mix13-chart-artifact", "mix15-other-details"])
+def test_team3_mix_pdf_finding(name, fn, issue_type, page) -> None:
+    found = [i for i in _findings(fn, (POD / name).read_bytes()) if i.issue_type == issue_type]
+    assert found and all(i.evaluation_result == "needs_review" for i in found)
+    assert page in {i.page for i in found}
+
+
+@pytest.mark.parametrize("name", ["wcag-1.1.1-missing-alt.pdf", "wcag-2.4.6-vague-heading.pdf",
+                                  "wcag-1.4.1-color-only-status.pdf"],
+                         ids=["missing-alt", "vague-heading", "color-only"])
+def test_chart_detectors_quiet_on_single_issue_pdfs(name) -> None:
+    new = {"untagged_vector_graphic", "vector_graphic_marked_artifact", "figure_alt_mismatch"}
+    found = _findings(nontext_check.check, (POD / name).read_bytes())
+    assert not new & {i.issue_type for i in found}

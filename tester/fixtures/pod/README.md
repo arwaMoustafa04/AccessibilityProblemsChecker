@@ -18,3 +18,15 @@ copies of the shared set already in `tester/fixtures/`, so they are not repeated
 | wcag-2.4.6-vague-heading.pdf | H2 "Miscellaneous" for a section about lost badges | CHK-HEADINGS, human_review | T-32 |
 | wcag-3.1.1-missing-language.pdf | No /Lang in the catalog and no override in the tags | CHK-LANG, auto_fixable | T-33 |
 | ocr-unreadable-scan.pdf | No text layer; OCR would give no usable text | 422 `NO_TEXT_LAYER` (we do not run OCR) | T-34 |
+
+**Phase 6 cross-test files.** Team 3's tester generates `mix-*.pdf` files with several
+issues each; these five failed against our system (Dec 11, 2026) and are kept as
+regression fixtures (`test_pod_fixtures.py`). Each row lists only the finding we missed.
+
+| File | What we missed (Team 3 test) | Finding now reported |
+|---|---|---|
+| mix-09-weather-stations.pdf | Bar chart drawn with untagged shapes and labels (T-44) | CHK-NONTEXT `untagged_vector_graphic` |
+| mix-10-museum-admissions.pdf | H2 "General information" (T-45) | CHK-HEADINGS `heading_not_descriptive` |
+| mix-11-bicycle-inspection.pdf | Figure alt says "Frame recorded 99"; the chart shows 12 (T-46) | CHK-NONTEXT `figure_alt_mismatch` |
+| mix-13-parcel-routing.pdf | Bar chart with labels and values marked as an artifact (T-48) | CHK-NONTEXT `vector_graphic_marked_artifact` |
+| mix-15-hydration-stations.pdf | H2 "Other details" (T-50) | CHK-HEADINGS `heading_not_descriptive` |

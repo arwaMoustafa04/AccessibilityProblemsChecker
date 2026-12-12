@@ -12,6 +12,7 @@ rule it fails that the inspector did not report is added for review.
 from __future__ import annotations
 
 from checks.base import CheckContext, Issue
+from checks.vector_graphics import vector_graphic_issues
 from checks.verapdf import add_advice, cite_rule
 
 CHECK_ID = "CHK-NONTEXT"
@@ -20,6 +21,7 @@ MAX_RULE_ISSUES = 20
 
 def check(ctx: CheckContext) -> list[Issue]:
     issues = [i for i in ctx.tag_issues if i.check_id == CHECK_ID]
+    issues += vector_graphic_issues(ctx)  # charts drawn with shapes (no image to inspect)
     by_type = {i.issue_type: i for i in issues}
     added = 0
     for rule in ctx.verapdf.matching("7.3"):

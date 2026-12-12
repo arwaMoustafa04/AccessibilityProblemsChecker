@@ -138,6 +138,14 @@ def test_corrupted_pdf_is_422(post_pdf) -> None:
     assert response.json()["error_code"] == "CORRUPTED_PDF"
 
 
+def test_pdf_without_pages_is_unreadable(post_pdf) -> None:
+    buf = io.BytesIO()
+    pikepdf.new().save(buf)  # a valid PDF structure with an empty page tree
+    response = post_pdf(buf.getvalue())
+    assert response.status_code == 422
+    assert response.json()["error_code"] == "UNREADABLE_PDF"
+
+
 def test_password_protected_pdf_is_422(post_pdf) -> None:
     response = post_pdf(make_pdf(encrypt=True, user_password="secret"))
     assert response.status_code == 422

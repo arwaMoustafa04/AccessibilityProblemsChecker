@@ -88,11 +88,14 @@ def validate_input(data: bytes) -> pikepdf.Pdf:
         raise PipelineError(422, "ENCRYPTED_PDF",
                             "PDF is encrypted and cannot be processed.")
     try:
-        len(pdf.pages)
+        page_count = len(pdf.pages)
     except Exception:
         pdf.close()
         raise PipelineError(422, "UNREADABLE_PDF",
                             "PDF page tree cannot be read.") from None
+    if page_count == 0:  # nothing to read; NO_TEXT_LAYER is for pages without text
+        pdf.close()
+        raise PipelineError(422, "UNREADABLE_PDF", "PDF has no pages to read.")
     try:
         with pymupdf.open(stream=data, filetype="pdf") as doc:
             has_text = any(page.get_text("text").strip() for page in doc)
@@ -366,8 +369,9 @@ def _limitations(run: CheckRun, ctx: CheckContext, repaired: bool,
                  "These heuristics can miss issues and flag acceptable content; no finding "
                  "does not establish conformance. Human review of context is required.")
     notes.append("Image purpose, alternative-text accuracy, reading order, complete tagging, and "
-                 "table semantics require human review. Untagged tables and vector graphics are "
-                 "not inferred. A present Alt or TH tag does not establish accessibility or "
+                 "table semantics require human review. Untagged tables are not inferred; charts "
+                 "drawn with shapes are flagged only when they combine filled shapes with "
+                 "text labels. A present Alt or TH tag does not establish accessibility or "
                  "semantic correctness.")
     notes.append("Human-review findings are never resolved automatically; any AI-generated "
                  "text written for them is marked and must be verified by a person.")
